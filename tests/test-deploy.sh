@@ -8,7 +8,7 @@ set -uo pipefail
 REPO=$(cd "$(dirname "$0")/.." && pwd)
 BASE=/persistent/unas-iscsi
 KERNEL=$(uname -r)
-SCRIPTS="install.sh load-modules.sh nginx-apply.sh create-lun-storage.sh"
+SCRIPTS="install.sh load-modules.sh nginx-apply.sh create-lun-storage.sh uninstall.sh"
 failures=0
 
 # Report one expectation and count it when it fails.
@@ -134,7 +134,7 @@ run_deploy root@nas -i /keys/unas -p 2222
 check "exit status 0" succeeded
 check "SSH options passed on, before the address" grep -q -- "-i /keys/unas -p 2222 root@nas " "$CALLS"
 check "directory reserved to root" root_with_mode "$BASE" 700
-check "four scripts, executable, owned by root" scripts_deployed
+check "five scripts, executable, owned by root" scripts_deployed
 check "settings readable by root only" root_with_mode "$BASE/settings.env" 600
 check "settings are the ones of the repository" cmp -s "$TREE/nas/settings.env" "$BASE/settings.env"
 check "units and nginx rules copied" units_and_rules_deployed
