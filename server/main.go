@@ -1,7 +1,9 @@
 // Command unas-iscsid answers the iSCSI calls of the UniFi Drive web UI.
 //
-// This version is read-only: it lists the LUNs and host groups from the live
-// LIO configuration, and records every other call before refusing it with 501.
+// It lists the LUNs and host groups from the live LIO configuration, applies
+// the changes of the allowed roles, and records every other call before
+// refusing it with 501. Under ext/ it serves what Drive does not have: a script
+// that adds a CHAP panel to the Host Group Editor, and the API of that panel.
 package main
 
 import (
@@ -195,8 +197,12 @@ func newServer(addr string, rec *recorder, a api, wr *writer) *http.Server {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET "+apiPrefix+"luns", a.listLUNs)
 	mux.HandleFunc("GET "+apiPrefix+"host-groups", a.listHostGroups)
+	mux.HandleFunc("GET "+extensionRoute, serveExtension)
+	mux.HandleFunc("GET "+chapRoute, a.getCHAP)
 	if wr != nil {
 		wr.routes(mux)
+	} else {
+		mux.HandleFunc("PATCH "+chapRoute, refuseSecret)
 	}
 	mux.Handle(apiPrefix, rec)
 	return &http.Server{
