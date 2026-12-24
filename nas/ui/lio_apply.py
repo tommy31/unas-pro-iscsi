@@ -117,6 +117,10 @@ def _set_initiators(portal_group, hosts):
         acl = current.get(iqn)
         if acl is None:
             acl = NodeACL(portal_group, iqn, mode="create")
+            if portal_group.get_attribute("authentication") == "1":
+                # A host added to a group that requires CHAP must log in with the same credentials.
+                acl.chap_userid = portal_group.chap_userid
+                acl.chap_password = portal_group.chap_password
             for lun in portal_group.luns:
                 MappedLUN(acl, lun.lun, lun)
         if tag and acl.tag != tag:
@@ -162,6 +166,32 @@ def update_lun(params):
             _export(_portal_group(iqn), storage)
 
 
+def _set_credentials(portal_group, userid, password):
+    """Set the same CHAP credentials on a portal group and on every host it allows.
+
+    LIO checks the credentials of each host. The portal group keeps a copy, read
+    back when a host is added later.
+    """
+    for holder in [portal_group, *portal_group.node_acls]:
+        holder.chap_userid = userid
+        holder.chap_password = password
+
+
+def set_chap(params):
+    """Require CHAP from every host of a target, or stop requiring it.
+
+    The credentials are in place before CHAP is required, and removed after it
+    stops being required: no host is asked for credentials the target lacks.
+    """
+    portal_group = _portal_group(params["iqn"])
+    if params["enabled"]:
+        _set_credentials(portal_group, params["userid"], params["password"])
+        portal_group.set_attribute("authentication", "1")
+    else:
+        portal_group.set_attribute("authentication", "0")
+        _set_credentials(portal_group, "", "")
+
+
 OPERATIONS = {
     "create_lun": create_lun,
     "delete_lun": delete_lun,
@@ -169,6 +199,7 @@ OPERATIONS = {
     "create_target": create_target,
     "delete_target": delete_target,
     "update_target": update_target,
+    "set_chap": set_chap,
 }
 
 
