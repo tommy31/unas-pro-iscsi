@@ -3,7 +3,9 @@
 // It lists the LUNs and host groups from the live LIO configuration, applies
 // the changes of the allowed roles, and records every other call before
 // refusing it with 501. Under ext/ it serves what Drive does not have: a script
-// that adds a CHAP panel to the Host Group Editor, and the API of that panel.
+// that adds panels to the Drive screens (CHAP of a host group, snapshots of a
+// LUN) and the API of these panels. It also takes the snapshots that the
+// schedule of a LUN asks for.
 package main
 
 import (
@@ -199,6 +201,8 @@ func newServer(addr string, rec *recorder, a api, wr *writer) *http.Server {
 	mux.HandleFunc("GET "+apiPrefix+"host-groups", a.listHostGroups)
 	mux.HandleFunc("GET "+extensionRoute, serveExtension)
 	mux.HandleFunc("GET "+chapRoute, a.getCHAP)
+	mux.HandleFunc("GET "+snapshotsRoute, a.getSnapshots)
+	mux.HandleFunc("GET "+usageRoute, slow(a.getSnapshotUsage))
 	if wr != nil {
 		wr.routes(mux)
 	} else {
@@ -227,14 +231,27 @@ func run(ctx context.Context, s settings) error {
 	defer out.Close()
 
 	rec := &recorder{out: out, now: time.Now}
-	read := api{lio: lioReader{root: s.configfs}, poolID: s.poolID, nics: systemNICs}
+	read := api{lio: lioReader{root: s.configfs}, poolID: s.poolID, nics: systemNICs, extents: fileExtents}
 	var wr *writer
 	if s.writeRoles != "" {
 		wr = &writer{
 			read: read, lio: helper{python: pythonPath, script: s.helper}, audit: rec,
-			lunDir: s.lunDir, roles: strings.Split(s.writeRoles, ","), checkDir: checkLUNDir,
+			lunDir: s.lunDir, roles: strings.Split(s.writeRoles, ","), checkDir: checkLUNDir, clone: reflinkCopy, free: freeBytes,
 		}
 	}
+	work, stopWork := context.WithCancel(ctx)
+	scheduler := make(chan struct{})
+	go func() {
+		defer close(scheduler)
+		if wr != nil {
+			wr.runSchedules(work, scheduleTick)
+		}
+	}()
+	// A scheduled snapshot in progress ends before the service does.
+	defer func() {
+		stopWork()
+		<-scheduler
+	}()
 	srv := newServer(s.addr, rec, read, wr)
 	failed := make(chan error, 1)
 	go func() { failed <- srv.ListenAndServe() }()
