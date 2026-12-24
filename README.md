@@ -2,7 +2,7 @@
 
 iSCSI on a Ubiquiti UNAS Pro, driven from the iSCSI screens of UniFi Drive.
 
-Tested on a single device: UniFi OS 6.0.20, UniFi Drive 4.6.4, kernel `5.10.216-alpine-unas` (arm64), one btrfs pool.
+Tested on a single device, with the versions listed under [Compatibility](#compatibility).
 
 ## Warning
 
@@ -45,6 +45,32 @@ UniFi Drive ships iSCSI screens, but its server refuses them on a btrfs pool and
 | `docs/` | plan and journal of the first installation |
 
 The files copied from the NAS (`from-unas/`), the build outputs (`out/`) and `nas/settings.env` are not versioned.
+
+## Compatibility
+
+Everything below was observed on one UNAS Pro with one btrfs pool.
+
+### Versions
+
+| UniFi OS | UniFi Drive | Kernel | State |
+|---|---|---|---|
+| 6.0.20 | 4.6.4 | `5.10.216-alpine-unas` | Installed and used: Host Groups and LUNs created, edited and deleted from the Drive screens; several reboots |
+| 6.0.20 | 4.7.13 | `5.10.216-alpine-unas` | Reached by updating Drive in place, see the next table |
+
+### Updates applied with the integration installed
+
+| Update | Date | Change needed | Checked after the update |
+|---|---|---|---|
+| UniFi Drive 4.6.4 to 4.7.13 | 2026-12-24 | none | Drive volume mounted; Drive, SMB and NFS active; no failed unit; both nginx rules still loaded; targets, LUN and saved configuration unchanged; 100 MiB written on a LUN before the update read back identical after it; an unknown initiator still refused; Drive's own iSCSI setup still skipped at its start. Not checked yet: the iSCSI menu and a change made from the 4.7.13 screens. |
+
+### What an update can break
+
+| Kind of update | What the integration depends on | If it changes |
+|---|---|---|
+| UniFi Drive | the exact text of the answer the flag rule rewrites | the iSCSI menu disappears; the targets keep serving |
+| UniFi Drive | the calls of the iSCSI screens (`/api/v2/iscsi/luns`, `/api/v2/iscsi/host-groups`) | the screens show errors; the targets keep serving |
+| UniFi Drive | Drive's start script skipping its own iSCSI setup, because `modinfo target_core_mod` fails | Drive could change the LIO settings; not seen so far |
+| UniFi OS (firmware) | the kernel release, and `/etc` | see [After a firmware update](#after-a-firmware-update); never tried |
 
 ## Requirements
 
@@ -313,7 +339,7 @@ docker run --rm --privileged -v "$PWD:/repo:ro" debian:trixie bash /repo/tests/t
 ## Known limits
 
 - The installation procedure has not been run from start to finish on a factory-fresh NAS.
-- One device, one firmware, one Drive version. The rule that shows the iSCSI screens looks for the exact text Drive 4.6.4 answers; another Drive version may answer differently, and the menu would then not appear.
+- One device, one firmware, two Drive versions. The rule that shows the iSCSI screens looks for the exact text Drive 4.6.4 answers; another Drive version may answer differently, and the menu would then not appear.
 - A single btrfs pool. ZFS pools are not concerned: Drive handles iSCSI itself there.
 - No CHAP: hosts are filtered by their IQN only, and the portal listens on every network interface.
 - The name, size, provisioning type and Sync of a LUN are fixed when it is created.
