@@ -87,7 +87,7 @@ func fakeLIO(t *testing.T) string {
 func testServer(t *testing.T, root string, nics func() (map[string][]net.IP, error)) (*httptest.Server, *bytes.Buffer) {
 	t.Helper()
 	out := &bytes.Buffer{}
-	a := api{lio: lioReader{root: root}, poolID: testPool, nics: nics}
+	a := api{lio: lioReader{root: root}, poolID: testPool, nics: nics, extents: fileExtents}
 	srv := httptest.NewServer(newServer("127.0.0.1:0", &recorder{out: out, now: fixedNow}, a, nil).Handler)
 	t.Cleanup(srv.Close)
 	return srv, out

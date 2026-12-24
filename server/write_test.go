@@ -98,8 +98,11 @@ func newWriteSetup(t *testing.T) writeSetup {
 	root := fakeLIO(t)
 	s := writeSetup{lio: &fakeChanger{t: t, root: root}, lunDir: t.TempDir(), audit: &bytes.Buffer{}}
 	rec := &recorder{out: s.audit, now: fixedNow}
-	read := api{lio: lioReader{root: root}, poolID: testPool, nics: oneNIC}
-	s.wr = &writer{read: read, lio: s.lio, audit: rec, lunDir: s.lunDir, roles: []string{"owner"}, checkDir: func(string) error { return nil }}
+	read := api{lio: lioReader{root: root}, poolID: testPool, nics: oneNIC, extents: fileExtents}
+	s.wr = &writer{
+		read: read, lio: s.lio, audit: rec, lunDir: s.lunDir, roles: []string{"owner"},
+		checkDir: func(string) error { return nil }, clone: copyStart, free: freeBytes,
+	}
 	s.srv = httptest.NewServer(newServer("127.0.0.1:0", rec, read, s.wr).Handler)
 	t.Cleanup(s.srv.Close)
 	return s
