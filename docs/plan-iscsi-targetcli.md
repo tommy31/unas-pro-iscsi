@@ -1,78 +1,78 @@
-# Plan : iSCSI sur UNAS Pro avec LIO et targetcli-fb (btrfs)
+# Plan: iSCSI on a UNAS Pro with LIO and targetcli-fb (btrfs)
 
-Statut au 2026-12-24 : phases 1 et 2 exécutées sur le UNAS, phases 3 à 7 non exécutées et non testées. Chaque phase qui modifie le NAS demande un accord explicite avant exécution.
+Status on 2026-12-24: phases 1 and 2 executed on the UNAS, phases 3 to 7 not executed and not tested. Each phase that changes the NAS requires explicit approval before it runs.
 
-Journal d'exécution :
-- Phase 1 : premier essai en échec partiel. Le noyau Ubiquiti utilise ftrace CALL_OPS (`CONFIG_DYNAMIC_FTRACE_WITH_CALL_OPS=y`, `CONFIG_FUNCTION_ALIGNMENT=8`) ; les modules compilés avec les options standard ont provoqué `Misaligned patch-site` et la désactivation de ftrace jusqu'au redémarrage. Corrigé dans `build.sh` (`-fpatchable-function-entry=4,2`, `-fmin-function-alignment=8`). Second essai après redémarrage : 3 modules chargés sans alerte.
-- Phase 2 : `targetcli-fb 1:2.1.53-1.3` et 5 dépendances installés, `targetcli ls` fonctionne. Le dossier `iscsi` de configfs n'apparaît qu'au premier appel de targetcli, pas au chargement des modules.
-- Phase 3 : `dbroot` fixé à `/etc/rtslib-fb-target` après rechargement de `iscsi_target_mod`. Sous-volume `@iscsi` créé (ID 758), monté sur `/mnt/iscsi` en `0700` avec l'attribut `C`, hérité par les nouveaux fichiers. Montage non persistant : il disparaît au redémarrage, le sous-volume reste.
-- Phase 4 : LUN de test `k8s-test` (10 Go, `/mnt/iscsi/k8s-test.img`), cible `iqn.2026-12.lan.unas:k8s-test`, portail `192.168.1.106:3260`, ACL `iqn.2026-12.lan.cluster-1:unas-test`, sans CHAP. Config enregistrée dans `/etc/rtslib-fb-target/saveconfig.json`. Constat : avec `sparse=true`, targetcli a tout de même alloué les 10 Go (2 extents) ; le LUN est donc thick.
-- Phase 6 : fichiers de `nas/` installés sur le UNAS (`/persistent/unas-iscsi/`, 4 unités et 1 complément dans `/etc/systemd/system/`), unités activées, `saveconfig.json` recopié dans `/persistent`. Non validé par un redémarrage. Défaut connu avant redémarrage : l'adresse 192.168.1.106 vient de DHCP et n'arrive qu'à 75,8 s, après `multi-user.target` (73,8 s) ; la restauration de la cible tournerait avant, et le portail lié à cette IP ne pourrait pas s'ouvrir. `network-online.target` n'aide pas (atteint à 54 s, `systemd-networkd-wait-online` désactivé). Correction choisie : portail passé de `192.168.1.106:3260` à `0.0.0.0:3260`, qui s'ouvre sans attendre l'adresse. Le choix « portail limité à 192.168.1.106 » de la section 3 et de la phase 4 est donc abandonné ; l'ACL par IQN reste le seul filtre. Si le second port réseau est branché sur un autre réseau, l'iSCSI y sera exposé aussi.
-- Phase 6, test par redémarrage : **régression**. `mnt-iscsi.mount` a monté le périphérique du pool à 41,9 s, avant le démon de stockage d'Ubiquiti. `usd` a alors journalisé `Device [vg940e40de-lv5d30813a] mounted, skip mount` et n'a pas monté le volume de Drive (`/volume/bb5f4058-...`) : Drive sans stockage, `smbd` inactif. L'iSCSI, lui, était reparti seul et un test d'écriture de 100 Mio a réussi. Correction immédiate : `rtslib-fb-targetctl.service` arrêté, `/mnt/iscsi` démonté, ces deux unités désactivées au démarrage. `usd` n'a pas remonté le volume de lui-même : un redémarrage est nécessaire. Leçon : ne jamais monter le périphérique du pool avant `usd` ; le hors-`local-fs.target` ne suffit pas, il faut déclencher le montage après l'apparition du volume de Drive.
-- Phase 6, correction écrite sur le Mac (`nas/units/mnt-iscsi.mount`, `nas/install.sh`), installée sur le UNAS à chaud : volume de Drive toujours monté, iSCSI redémarré. Validée par un redémarrage à 12h01 : `usd` monte le volume de Drive à 48,4 s, `mnt-iscsi.mount` suit à 48,8 s, modules chargés à 54,6 s, cible restaurée à 56,1 s, adresse DHCP à 76,7 s. Drive, SMB, NFS actifs, 0 unité en échec ; 100 Mio écrits puis relus depuis le Mac avec SHA-256 identiques ; IQN inconnu refusé. Constat sur 3 démarrages : `usd` ne se déclare prêt (`Started usd.service`) qu'environ 0,3 s après avoir monté le volume de Drive, et `local-fs.target` suit. Le montage `@iscsi` est donc ordonné `After=usd.service local-fs.target`, refuse de démarrer si le volume de Drive n'est pas monté (`AssertPathIsMountPoint`), et n'est plus lancé par le démarrage lui-même : seul `rtslib-fb-targetctl.service` le tire. À l'arrêt, l'ordre observé est correct : cible arrêtée, `/mnt/iscsi` démonté, puis `usd` démonte son volume.
-- Phase 5, Kubernetes : `k8s/test-iscsi.yaml` appliqué sur `cluster-1` (Talos v1.14.8). Échec : `MountVolume.WaitForAttach failed ... executable file not found in $PATH`. Le kubelet Talos n'a pas `iscsiadm`, le volume iSCSI natif n'y fonctionne pas ; il faut un pilote CSI avec son propre plugin de nœud.
-- Phase 5, initiateur en espace utilisateur (`libiscsi`, `qemu-img`, conteneur sur le Mac en Wi-Fi) : découverte, connexion, INQUIRY et capacité corrects ; IQN non autorisé refusé (`Authorization failure(514)`) ; 200 Mio écrits puis relus, SHA-256 identiques. Débits indicatifs seulement : écriture 7,6 Mio/s, lecture 26,6 Mio/s, 2000 écritures synchrones de 4 Kio en 130 s (environ 15 par seconde). Non testés : redémarrage du NAS avec initiateur connecté, coupure réseau, charge prolongée, initiateur noyau filaire.
+Execution journal:
+- Phase 1: first attempt partly failed. The Ubiquiti kernel uses ftrace CALL_OPS (`CONFIG_DYNAMIC_FTRACE_WITH_CALL_OPS=y`, `CONFIG_FUNCTION_ALIGNMENT=8`); modules built with the standard options caused `Misaligned patch-site` and ftrace was disabled until the next reboot. Fixed in `build.sh` (`-fpatchable-function-entry=4,2`, `-fmin-function-alignment=8`). Second attempt after a reboot: 3 modules loaded without any warning.
+- Phase 2: `targetcli-fb 1:2.1.53-1.3` and 5 dependencies installed, `targetcli ls` works. The `iscsi` directory of configfs only appears on the first targetcli call, not when the modules load.
+- Phase 3: `dbroot` set to `/etc/rtslib-fb-target` after reloading `iscsi_target_mod`. Subvolume `@iscsi` created (ID 758), mounted on `/mnt/iscsi` in `0700` with the `C` attribute, inherited by new files. The mount is not persistent: it disappears at reboot, the subvolume stays.
+- Phase 4: test LUN `k8s-test` (10 GB, `/mnt/iscsi/k8s-test.img`), target `iqn.2026-12.lan.unas:k8s-test`, portal `192.168.1.106:3260`, ACL `iqn.2026-12.lan.cluster-1:unas-test`, no CHAP. Configuration saved in `/etc/rtslib-fb-target/saveconfig.json`. Finding: with `sparse=true`, targetcli still allocated the 10 GB (2 extents); the LUN is therefore thick.
+- Phase 6: files of `nas/` installed on the UNAS (`/persistent/unas-iscsi/`, 4 units and 1 drop-in in `/etc/systemd/system/`), units enabled, `saveconfig.json` copied to `/persistent`. Not validated by a reboot. Defect known before the reboot: the address 192.168.1.106 comes from DHCP and only arrives at 75.8 s, after `multi-user.target` (73.8 s); the target restore would run before it, and the portal bound to this IP could not open. `network-online.target` does not help (reached at 54 s, `systemd-networkd-wait-online` disabled). Chosen fix: portal changed from `192.168.1.106:3260` to `0.0.0.0:3260`, which opens without waiting for the address. The choice "portal limited to 192.168.1.106" of section 3 and phase 4 is therefore dropped; the ACL by IQN remains the only filter. If the second network port is plugged into another network, iSCSI will be exposed there too.
+- Phase 6, reboot test: **regression**. `mnt-iscsi.mount` mounted the pool device at 41.9 s, before Ubiquiti's storage daemon. `usd` then logged `Device [vg940e40de-lv5d30813a] mounted, skip mount` and did not mount the Drive volume (`/volume/bb5f4058-...`): Drive without storage, `smbd` inactive. iSCSI itself had restarted on its own and a 100 MiB write test succeeded. Immediate fix: `rtslib-fb-targetctl.service` stopped, `/mnt/iscsi` unmounted, both units disabled at boot. `usd` did not remount the volume by itself: a reboot is required. Lesson: never mount the pool device before `usd`; staying out of `local-fs.target` is not enough, the mount must be triggered after the Drive volume appears.
+- Phase 6, fix written on the Mac (`nas/units/mnt-iscsi.mount`, `nas/install.sh`), installed on the running UNAS: Drive volume still mounted, iSCSI restarted. Validated by a reboot at 12:01: `usd` mounts the Drive volume at 48.4 s, `mnt-iscsi.mount` follows at 48.8 s, modules loaded at 54.6 s, target restored at 56.1 s, DHCP address at 76.7 s. Drive, SMB, NFS active, 0 failed unit; 100 MiB written then read back from the Mac with identical SHA-256; unknown IQN refused. Finding over 3 boots: `usd` only reports itself ready (`Started usd.service`) about 0.3 s after mounting the Drive volume, and `local-fs.target` follows. The `@iscsi` mount is therefore ordered `After=usd.service local-fs.target`, refuses to start if the Drive volume is not mounted (`AssertPathIsMountPoint`), and is no longer started by the boot itself: only `rtslib-fb-targetctl.service` pulls it in. At shutdown, the observed order is correct: target stopped, `/mnt/iscsi` unmounted, then `usd` unmounts its volume.
+- Phase 5, Kubernetes: `k8s/test-iscsi.yaml` applied on `cluster-1` (Talos v1.14.8). Failure: `MountVolume.WaitForAttach failed ... executable file not found in $PATH`. The Talos kubelet has no `iscsiadm`, so the native iSCSI volume does not work there; a CSI driver with its own node plugin is required.
+- Phase 5, userspace initiator (`libiscsi`, `qemu-img`, container on the Mac over Wi-Fi): discovery, login, INQUIRY and capacity correct; unauthorized IQN refused (`Authorization failure(514)`); 200 MiB written then read back, identical SHA-256. Indicative throughput only: write 7.6 MiB/s, read 26.6 MiB/s, 2000 synchronous 4 KiB writes in 130 s (about 15 per second). Not tested: NAS reboot with an initiator connected, network outage, sustained load, wired kernel initiator.
 
-## 1. Objectif
+## 1. Goal
 
-Exposer des LUN iSCSI depuis le UNAS Pro, en dehors de UniFi Drive, tout en gardant SMB et NFS gérés par Drive.
+Expose iSCSI LUNs from the UNAS Pro, outside UniFi Drive, while SMB and NFS stay managed by Drive.
 
-Hors périmètre : faire apparaître l'iSCSI dans l'interface Drive. Drive 4.6.4 exige ZFS (`checkSupport`) et ne sait créer des LUN que par `zfsDriveManager`.
+Out of scope: making iSCSI appear in the Drive interface. Drive 4.6.4 requires ZFS (`checkSupport`) and can only create LUNs through `zfsDriveManager`.
 
-## 2. État constaté (lecture seule)
+## 2. Observed state (read-only)
 
-| Élément | Valeur |
+| Item | Value |
 |---|---|
-| Modèle | UNAS Pro (`UNASPRO`, sysid `ea51`), Cortex-A57 x4, 8 Go |
+| Model | UNAS Pro (`UNASPRO`, sysid `ea51`), Cortex-A57 x4, 8 GB |
 | Firmware / Drive | UniFi OS `6.0.20`, `unifi-drive 4.6.4` |
-| Système | Debian 13 (trixie), Python 3.13.5, systemd 257 |
-| Noyau | `5.10.216-alpine-unas`, `CONFIG_TARGET_CORE` absent, modules non signés |
-| Stockage | RAID1 `md3` > LVM (VG plein) > btrfs, sous-volume `@unifi` monté sur `/volume/bb5f4058-...`, 445 Go libres |
-| Réseau | `enp0s2` 192.168.1.106/24, aucun pare-feu local (`iptables` vide) |
-| NFS | servi par le noyau, exports générés par Drive dans `/etc/exports.d/` |
-| apt | dépôts Debian déclarés, index non téléchargés (`targetcli-fb` introuvable sans `apt-get update`) |
-| Port 3260 | libre |
+| System | Debian 13 (trixie), Python 3.13.5, systemd 257 |
+| Kernel | `5.10.216-alpine-unas`, `CONFIG_TARGET_CORE` absent, unsigned modules |
+| Storage | RAID1 `md3` > LVM (full VG) > btrfs, subvolume `@unifi` mounted on `/volume/bb5f4058-...`, 445 GB free |
+| Network | `enp0s2` 192.168.1.106/24, no local firewall (empty `iptables`) |
+| NFS | served by the kernel, exports generated by Drive in `/etc/exports.d/` |
+| apt | Debian repositories declared, indexes not downloaded (`targetcli-fb` not found without `apt-get update`) |
+| Port 3260 | free |
 
-Modules compilés sur le Mac, contrôles statiques passés (`vermagic`, 280 symboles résolus, taille de `struct module`) : `target_core_mod.ko`, `target_core_file.ko`, `target_core_iblock.ko`, `iscsi_target_mod.ko` dans `unas-iscsi/out/`.
+Modules built on the Mac, static checks passed (`vermagic`, 280 symbols resolved, size of `struct module`): `target_core_mod.ko`, `target_core_file.ko`, `target_core_iblock.ko`, `iscsi_target_mod.ko` in `unas-iscsi/out/`.
 
-## 3. Choix de conception
+## 3. Design choices
 
-| Sujet | Choix | Raison |
+| Topic | Choice | Reason |
 |---|---|---|
-| Emplacement des modules | `/persistent/unas-iscsi/modules/5.10.216-alpine-unas/`, chargés par `insmod` | Hors de `/lib/modules` : `modinfo target_core_mod` continue d'échouer, donc `init.sh` de Drive ne lance pas `setup_iscsi` et ne touche pas à targetcli |
-| Stockage des LUN | sous-volume btrfs `@iscsi`, frère de `@unifi`, monté sur `/mnt/iscsi` | Invisible dans l'arborescence de Drive, pas pris dans ses snapshots |
-| Type de backstore | `fileio` sur fichier, répertoire en `chattr +C` (pas de copie sur écriture) | Le VG n'a plus d'espace pour un LV dédié ; sans `+C`, un fichier image se fragmente sur btrfs |
-| Cache d'écriture | `write_back=false` | Écritures synchrones : plus lent, mais pas de perte en cas de coupure |
-| Accès | portail limité à 192.168.1.106:3260, ACL par IQN d'initiateur, CHAP | Pas de pare-feu sur le NAS |
-| Persistance | tout l'état dans `/persistent/unas-iscsi/`, unités systemd réinstallables par script | La racine est un overlay, à considérer comme effacé à chaque mise à jour firmware |
+| Module location | `/persistent/unas-iscsi/modules/5.10.216-alpine-unas/`, loaded with `insmod` | Outside `/lib/modules`: `modinfo target_core_mod` keeps failing, so Drive's `init.sh` does not run `setup_iscsi` and does not touch targetcli |
+| LUN storage | btrfs subvolume `@iscsi`, sibling of `@unifi`, mounted on `/mnt/iscsi` | Invisible in the Drive tree, not included in its snapshots |
+| Backstore type | `fileio` on a file, directory with `chattr +C` (no copy-on-write) | The VG has no space left for a dedicated LV; without `+C`, an image file fragments on btrfs |
+| Write cache | `write_back=false` | Synchronous writes: slower, but no loss on a power cut |
+| Access | portal limited to 192.168.1.106:3260, ACL by initiator IQN, CHAP | No firewall on the NAS |
+| Persistence | all state in `/persistent/unas-iscsi/`, systemd units reinstallable by a script | The root is an overlay, to be treated as erased on each firmware update |
 
-Points à vérifier pendant l'exécution :
-- `/persistent` survit bien à une mise à jour firmware (probable, non prouvé). Le dossier `/persistent/dpkg` laisse penser qu'UniFi OS y garde des paquets à réinstaller.
-- Drive tolère un sous-volume frère de `@unifi` et un `/mnt/iscsi` monté. Risque : une opération de pool dans Drive (formatage, changement de RAID) détruit `@iscsi` sans avertir.
+Points to verify during execution:
+- `/persistent` does survive a firmware update (likely, not proven). The `/persistent/dpkg` directory suggests that UniFi OS keeps packages there to reinstall them.
+- Drive tolerates a sibling subvolume of `@unifi` and a mounted `/mnt/iscsi`. Risk: a pool operation in Drive (format, RAID change) destroys `@iscsi` without warning.
 
-## 4. Prérequis
+## 4. Prerequisites
 
-1. Sauvegarde vérifiée des données importantes du NAS (477 Go utilisés).
-2. Accès SSH par clé fonctionnel (`~/.ssh/unas`).
-3. Créneau où un redémarrage du NAS est acceptable.
-4. IQN de l'initiateur connu (sur Proxmox : `cat /etc/iscsi/initiatorname.iscsi`).
+1. Verified backup of the important data of the NAS (477 GB used).
+2. Working SSH access by key (`~/.ssh/unas`).
+3. A time slot in which a NAS reboot is acceptable.
+4. Known initiator IQN (on Proxmox: `cat /etc/iscsi/initiatorname.iscsi`).
 
 ## 5. Phases
 
-Chaque phase a un critère de réussite et un retour arrière. Ne pas passer à la suivante si le critère échoue.
+Each phase has a success criterion and a rollback. Do not move to the next one if the criterion fails.
 
-### Phase 1 : test de chargement des modules (non persistant)
+### Phase 1: module load test (not persistent)
 
-But : prouver que les modules se chargent sur le vrai noyau. C'est la phase la plus risquée.
+Goal: prove that the modules load on the real kernel. This is the riskiest phase.
 
 ```bash
-# Sur le Mac : alléger les modules (dans le conteneur de build)
+# On the Mac: strip the modules (in the build container)
 strip --strip-debug out/*.ko
 
-# Copier vers un dossier temporaire du NAS
+# Copy to a temporary directory on the NAS
 scp -i ~/.ssh/unas out/*.ko root@192.168.1.106:/root/iscsi-test/
 
-# Sur le NAS, dans cet ordre
+# On the NAS, in this order
 insmod /root/iscsi-test/target_core_mod.ko
 insmod /root/iscsi-test/target_core_file.ko
 insmod /root/iscsi-test/iscsi_target_mod.ko
@@ -80,27 +80,27 @@ dmesg | tail -30
 ls /sys/kernel/config/target
 ```
 
-- Réussite : pas d'erreur ni de trace noyau dans `dmesg`, `/sys/kernel/config/target/` contient `core` et `iscsi`.
-- Retour arrière : `rmmod iscsi_target_mod target_core_file target_core_mod`, ou redémarrage. Rien n'est persistant à ce stade.
-- En cas de plantage noyau : redémarrage physique, le NAS revient à l'état d'origine.
+- Success: no error and no kernel trace in `dmesg`, `/sys/kernel/config/target/` contains `core` and `iscsi`.
+- Rollback: `rmmod iscsi_target_mod target_core_file target_core_mod`, or a reboot. Nothing is persistent at this stage.
+- On a kernel crash: physical reboot, the NAS returns to its original state.
 
-`target_core_iblock.ko` n'est pas chargé : inutile pour des LUN en fichier.
+`target_core_iblock.ko` is not loaded: it is not needed for file-backed LUNs.
 
-### Phase 2 : installation de targetcli-fb
+### Phase 2: installing targetcli-fb
 
 ```bash
 apt-get update
-apt-get install -s --no-install-recommends targetcli-fb   # simulation, à relire avant
+apt-get install -s --no-install-recommends targetcli-fb   # simulation, to review first
 apt-get install --no-install-recommends targetcli-fb
 targetcli ls
 ```
 
-- Avant d'installer : relire la simulation. Arrêter si apt veut supprimer ou mettre à jour un paquet Ubiquiti (`unifi-*`, `ustd`, `ubnt-*`).
-- Réussite : `targetcli ls` affiche l'arbre `backstores` / `iscsi`.
-- Retour arrière : `apt-get purge targetcli-fb python3-rtslib-fb python3-configshell-fb`.
-- Garder les `.deb` téléchargés dans `/persistent/unas-iscsi/debs/` pour une réinstallation hors ligne.
+- Before installing: review the simulation. Stop if apt wants to remove or upgrade a Ubiquiti package (`unifi-*`, `ustd`, `ubnt-*`).
+- Success: `targetcli ls` shows the `backstores` / `iscsi` tree.
+- Rollback: `apt-get purge targetcli-fb python3-rtslib-fb python3-configshell-fb`.
+- Keep the downloaded `.deb` files in `/persistent/unas-iscsi/debs/` for an offline reinstall.
 
-### Phase 3 : stockage des LUN
+### Phase 3: LUN storage
 
 ```bash
 mkdir -p /mnt/btrfs-top /mnt/iscsi
@@ -112,12 +112,12 @@ chattr +C /mnt/iscsi
 lsattr -d /mnt/iscsi
 ```
 
-- Réussite : `lsattr` montre l'attribut `C`, `btrfs subvolume list` montre `@iscsi`.
-- Retour arrière : `umount /mnt/iscsi`, puis `btrfs subvolume delete` du sous-volume (suppression de données : accord explicite requis).
+- Success: `lsattr` shows the `C` attribute, `btrfs subvolume list` shows `@iscsi`.
+- Rollback: `umount /mnt/iscsi`, then `btrfs subvolume delete` of the subvolume (data deletion: explicit approval required).
 
-### Phase 4 : cible, LUN et accès
+### Phase 4: target, LUN and access
 
-Exemple pour un LUN de 100 Go destiné à Proxmox. Remplacer `<IQN_INITIATEUR>`.
+Example for a 100 GB LUN intended for Proxmox. Replace `<INITIATOR_IQN>`.
 
 ```bash
 T=iqn.2026-12.lan.unas:pve
@@ -126,19 +126,19 @@ targetcli /iscsi create $T
 targetcli /iscsi/$T/tpg1/luns create /backstores/fileio/pve-lun0
 targetcli /iscsi/$T/tpg1/portals delete 0.0.0.0 3260
 targetcli /iscsi/$T/tpg1/portals create 192.168.1.106 3260
-targetcli /iscsi/$T/tpg1/acls create <IQN_INITIATEUR>
+targetcli /iscsi/$T/tpg1/acls create <INITIATOR_IQN>
 targetcli saveconfig
 ```
 
-- `sparse=true` : allocation à la demande (thin). Pour réserver l'espace : `sparse=false`.
-- CHAP : à définir par toi sur l'ACL (`set auth userid=... password=...`), le secret ne doit pas passer par la conversation.
-- Si la suppression du portail `0.0.0.0` échoue, c'est qu'il n'a pas été créé par défaut : passer à la ligne suivante.
-- Réussite : `ss -ltn | grep 3260` montre l'écoute sur 192.168.1.106 uniquement.
-- Retour arrière : `targetcli clearconfig confirm=True`, puis supprimer le fichier image.
+- `sparse=true`: allocation on demand (thin). To reserve the space: `sparse=false`.
+- CHAP: to be set by you on the ACL (`set auth userid=... password=...`); the secret must not go through the conversation.
+- If deleting the `0.0.0.0` portal fails, it was not created by default: move on to the next line.
+- Success: `ss -ltn | grep 3260` shows listening on 192.168.1.106 only.
+- Rollback: `targetcli clearconfig confirm=True`, then delete the image file.
 
-### Phase 5 : test depuis un initiateur
+### Phase 5: test from an initiator
 
-Sur Proxmox ou une machine Linux :
+On Proxmox or a Linux machine:
 
 ```bash
 iscsiadm -m discovery -t sendtargets -p 192.168.1.106
@@ -146,32 +146,32 @@ iscsiadm -m node -T iqn.2026-12.lan.unas:pve -p 192.168.1.106 --login
 lsblk
 ```
 
-Tests à passer : écriture puis relecture avec somme de contrôle, débit (`fio`), redémarrage du NAS avec initiateur connecté, coupure réseau de 30 secondes.
+Tests to pass: write then read back with a checksum, throughput (`fio`), NAS reboot with an initiator connected, 30-second network outage.
 
-### Phase 6 : persistance au redémarrage
+### Phase 6: persistence across reboots
 
-Trois unités systemd, ordonnées :
+Three systemd units, ordered:
 
-1. `unas-iscsi-modules.service` : lance `/persistent/unas-iscsi/load-modules.sh`. Le script refuse de charger si `uname -r` diffère de `5.10.216-alpine-unas` ou si un fichier `.ko` manque.
-   Ordre imposé, constaté le 2026-12-24 : `target_core_mod`, `target_core_file`, puis `echo /etc/rtslib-fb-target > /sys/kernel/config/target/dbroot`, et seulement ensuite `iscsi_target_mod`. Si `iscsi_target_mod` est chargé avant, le noyau refuse de changer `dbroot` (`db_root: cannot be changed: target drivers registered`) et les réservations persistantes (APTPL) ne sont pas enregistrées.
-2. `mnt-iscsi.mount` : monte `@iscsi` sur `/mnt/iscsi`.
-3. `rtslib-fb-targetctl.service` (fournie par le paquet) avec un drop-in `Requires=` et `After=` sur les deux premières : restaure `/etc/rtslib-fb-target/saveconfig.json`.
+1. `unas-iscsi-modules.service`: runs `/persistent/unas-iscsi/load-modules.sh`. The script refuses to load if `uname -r` differs from `5.10.216-alpine-unas` or if a `.ko` file is missing.
+   Required order, observed on 2026-12-24: `target_core_mod`, `target_core_file`, then `echo /etc/rtslib-fb-target > /sys/kernel/config/target/dbroot`, and only then `iscsi_target_mod`. If `iscsi_target_mod` is loaded first, the kernel refuses to change `dbroot` (`db_root: cannot be changed: target drivers registered`) and persistent reservations (APTPL) are not saved.
+2. `mnt-iscsi.mount`: mounts `@iscsi` on `/mnt/iscsi`.
+3. `rtslib-fb-targetctl.service` (shipped by the package) with a drop-in `Requires=` and `After=` on the first two: restores `/etc/rtslib-fb-target/saveconfig.json`.
 
-Copie de `saveconfig.json` dans `/persistent/unas-iscsi/` à chaque `saveconfig`.
+Copy of `saveconfig.json` to `/persistent/unas-iscsi/` on each `saveconfig`.
 
-- Réussite : après redémarrage, la cible répond sans intervention et Drive, SMB et NFS fonctionnent comme avant.
-- Retour arrière : `systemctl disable` des unités, suppression des fichiers d'unité.
+- Success: after a reboot, the target answers without intervention and Drive, SMB and NFS work as before.
+- Rollback: `systemctl disable` of the units, removal of the unit files.
 
-### Phase 7 : procédure après mise à jour firmware
+### Phase 7: procedure after a firmware update
 
-1. `uname -r` sur le NAS.
-2. Noyau inchangé : lancer `/persistent/unas-iscsi/reinstall.sh` (réinstalle les `.deb`, les unités, restaure la config).
-3. Noyau changé : les modules refusent de se charger (voulu). Recopier `kheaders.tar.xz` et `config.gz`, adapter `KVER` dans `build.sh`, recompiler, refaire la phase 1.
-4. Si Ubiquiti active un jour `CONFIG_TARGET_CORE` dans son noyau : abandonner nos modules.
+1. `uname -r` on the NAS.
+2. Kernel unchanged: run `/persistent/unas-iscsi/reinstall.sh` (reinstalls the `.deb` files and the units, restores the configuration).
+3. Kernel changed: the modules refuse to load (intended). Copy `kheaders.tar.xz` and `config.gz` again, adapt `KVER` in `build.sh`, rebuild, redo phase 1.
+4. If Ubiquiti one day enables `CONFIG_TARGET_CORE` in its kernel: drop our modules.
 
-Désactiver les mises à jour automatiques du firmware tant que l'iSCSI est en service.
+Disable automatic firmware updates as long as iSCSI is in service.
 
-## 6. Retour arrière complet
+## 6. Full rollback
 
 ```bash
 systemctl disable --now rtslib-fb-targetctl.service unas-iscsi-modules.service mnt-iscsi.mount
@@ -179,40 +179,40 @@ targetcli clearconfig confirm=True
 apt-get purge targetcli-fb python3-rtslib-fb python3-configshell-fb
 ```
 
-Puis suppression des unités, de `/persistent/unas-iscsi/` et du sous-volume `@iscsi` (accord explicite requis pour ces suppressions), et redémarrage.
+Then removal of the units, of `/persistent/unas-iscsi/` and of the `@iscsi` subvolume (explicit approval required for these deletions), and a reboot.
 
-## 7. Risques
+## 7. Risks
 
-| Risque | Gravité | Parade |
+| Risk | Severity | Mitigation |
 |---|---|---|
-| Plantage noyau au chargement ou sous charge (écart de structures internes) | Haute | Phase 1 non persistante, sauvegarde préalable, tests de charge en phase 5 |
-| Mise à jour firmware qui change le noyau | Moyenne | Garde `uname -r` dans le script de chargement, procédure de la phase 7 |
-| Opération de pool dans Drive qui détruit `@iscsi` | Haute | Ne pas modifier le pool depuis Drive sans avoir sauvegardé les LUN |
-| Espace : un LUN thin peut remplir le btrfs et bloquer Drive | Moyenne | Somme des LUN inférieure à l'espace libre, ou LUN thick |
-| Garantie Ubiquiti annulée (bannière SSH) | Acceptée | Aucune |
-| Débit limité par le CPU et `write_back=false` | Basse | Mesurer en phase 5 |
+| Kernel crash on load or under load (internal structure mismatch) | High | Non-persistent phase 1, prior backup, load tests in phase 5 |
+| Firmware update that changes the kernel | Medium | `uname -r` guard in the load script, phase 7 procedure |
+| Pool operation in Drive that destroys `@iscsi` | High | Do not change the pool from Drive without backing up the LUNs first |
+| Space: a thin LUN can fill the btrfs and block Drive | Medium | Sum of the LUNs below the free space, or thick LUNs |
+| Ubiquiti warranty voided (SSH banner) | Accepted | None |
+| Throughput limited by the CPU and `write_back=false` | Low | Measure in phase 5 |
 
-## 8. Coexistence avec NFS
+## 8. Coexistence with NFS
 
-- NFS reste entièrement géré par Drive (`/etc/exports.d/shared-*.exports`). Ce plan n'y touche pas.
-- iSCSI et NFS partagent le même btrfs et le même lien réseau, pas les mêmes fichiers.
-- Usage type avec Proxmox : LUN iSCSI pour les disques de VM (LVM sur iSCSI), partage NFS de Drive pour les sauvegardes `vzdump`.
-- Limite : les sauvegardes NFS et les LUN sont sur la même paire de disques RAID1. Une sauvegarde d'une VM dont le disque est sur un LUN du même NAS ne protège pas contre la perte du NAS.
+- NFS stays fully managed by Drive (`/etc/exports.d/shared-*.exports`). This plan does not touch it.
+- iSCSI and NFS share the same btrfs and the same network link, not the same files.
+- Typical use with Proxmox: iSCSI LUNs for VM disks (LVM over iSCSI), Drive NFS share for `vzdump` backups.
+- Limit: the NFS backups and the LUNs are on the same pair of RAID1 disks. A backup of a VM whose disk is on a LUN of the same NAS does not protect against the loss of the NAS.
 
-## 9. Mini interface de pilotage (option)
+## 9. Small management interface (option)
 
-Faisable, à côté de Drive.
+Feasible, next to Drive.
 
-| Sujet | Proposition |
+| Topic | Proposal |
 |---|---|
-| Technologie | Python 3.13 (déjà présent) avec la bibliothèque `rtslib-fb` installée par `targetcli-fb` : API native, pas d'appel shell |
-| Forme | un service systemd, une page web unique, port dédié (par exemple 8445) |
-| Fonctions | lister, créer, agrandir, supprimer un LUN ; créer une cible ; gérer les ACL d'initiateurs ; voir les sessions actives ; voir l'espace libre du btrfs |
-| NFS | affichage en lecture seule des exports de Drive ; la création de partages reste dans Drive, qui régénère ses fichiers |
-| Garde-fous | refus de créer un LUN au-delà de l'espace libre ; confirmation nommée avant suppression ; `saveconfig` et copie vers `/persistent` après chaque changement |
-| Sécurité | le service tourne en root (configfs l'impose) : écoute sur une seule IP, TLS, authentification par jeton, validation stricte des noms et tailles, journal des opérations sans secrets |
-| Emplacement | `/persistent/unas-iscsi/ui/`, réinstallé par `reinstall.sh` |
+| Technology | Python 3.13 (already present) with the `rtslib-fb` library installed by `targetcli-fb`: native API, no shell call |
+| Form | one systemd service, a single web page, dedicated port (for example 8445) |
+| Functions | list, create, grow, delete a LUN; create a target; manage initiator ACLs; see active sessions; see the free space of the btrfs |
+| NFS | read-only display of the Drive exports; creating shares stays in Drive, which regenerates its files |
+| Safeguards | refuse to create a LUN beyond the free space; named confirmation before deletion; `saveconfig` and copy to `/persistent` after each change |
+| Security | the service runs as root (configfs requires it): listening on a single IP, TLS, token authentication, strict validation of names and sizes, operation log without secrets |
+| Location | `/persistent/unas-iscsi/ui/`, reinstalled by `reinstall.sh` |
 
-Limite : cette interface est indépendante de Drive. Elle ne s'intègre ni à son menu ni à ses comptes.
+Limit: this interface is independent of Drive. It integrates neither with its menu nor with its accounts.
 
-Ordre conseillé : valider les phases 1 à 5 en ligne de commande avant d'écrire l'interface, car elle dépend du chargement réussi des modules.
+Recommended order: validate phases 1 to 5 on the command line before writing the interface, because it depends on the modules loading successfully.
