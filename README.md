@@ -21,7 +21,8 @@ UniFi Drive ships iSCSI screens, but its server refuses them on a btrfs pool and
 - The LUNs are image files in `/mnt/iscsi`, a btrfs subvolume `@iscsi` of the pool, next to the subvolume Drive uses, with copy-on-write off.
 - Ubiquiti's storage daemon (`usd`) only mounts the Drive volume if the pool device is mounted nowhere. The `@iscsi` mount is therefore ordered after `usd`, refuses to start without the Drive volume, and is only pulled in by the target restore (`rtslib-fb-targetctl.service`).
 - An nginx rule changes one value in the answer of Drive's own server, which makes the Drive interface show its iSCSI screens. A second rule routes the iSCSI calls of these screens to `unas-iscsid`, which listens on the loopback only.
-- `nginx.service` empties its rules directory (`/data/unifi-core/config/http/`) each time it starts. `unas-iscsi-nginx.service` puts the two rules back once the Drive rules have been written again, and removes them if `nginx -t` refuses them.
+- A third rule loads an extension script in the Drive interface, for what the Drive screens lack: today, CHAP on a Host Group (see [Drive interface extension](#drive-interface-extension)).
+- `nginx.service` empties its rules directory (`/data/unifi-core/config/http/`) each time it starts. `unas-iscsi-nginx.service` puts the three rules back once the Drive rules have been written again, and removes them if `nginx -t` refuses them.
 
 ## Contents
 
@@ -36,9 +37,10 @@ UniFi Drive ships iSCSI screens, but its server refuses them on a btrfs pool and
 | `nas/load-modules.sh` | loads the modules when the NAS boots |
 | `nas/nginx-apply.sh` | puts the nginx rules back after each nginx start |
 | `nas/units/` | systemd units; two are templates filled in by `install.sh` |
-| `nas/nginx/` | nginx rules: display of the iSCSI screens and routing to `unas-iscsid` |
+| `nas/nginx/` | nginx rules: display of the iSCSI screens, routing to `unas-iscsid`, loading of the extension script |
 | `nas/ui/lio_apply.py` | applies one change to LIO with `rtslib-fb`, then saves the configuration |
 | `server/` | `unas-iscsid`, in Go |
+| `server/ext/drive.js` | extension script of the Drive interface, built into `unas-iscsid` |
 | `tests/` | tests of the shell scripts, run in containers |
 | `k8s/test-iscsi.yaml` | test of a static iSCSI volume from Kubernetes |
 | `tools/` | helpers to inspect Go binaries |
@@ -241,7 +243,7 @@ Not tested. What is expected: `/etc` and the installed packages are reset, `/per
 | `/etc/systemd/system/` | six units (`unas-iscsi-*`, `unas-iscsid.service`, `mnt-iscsi.mount`), one drop-in for `rtslib-fb-targetctl.service`, and the links that enable five units |
 | `/mnt/iscsi` | mount point of `@iscsi` |
 | `/etc/rtslib-fb-target/` | mode `700` instead of `600`, and the target configuration `saveconfig.json` |
-| `/data/unifi-core/config/http/` | two files `shared-runnable-iscsi-*.conf`, written again after each nginx start |
+| `/data/unifi-core/config/http/` | three files `shared-runnable-iscsi-*.conf`, written again after each nginx start |
 | packages | `targetcli-fb`, `python3-rtslib-fb`, `python3-configshell-fb`, `python3-pyparsing`, `python3-pyudev`, `python3-six`, and the apt index |
 
 No file provided by Ubiquiti is modified.
@@ -257,6 +259,28 @@ No file provided by Ubiquiti is modified.
 | Thin / Thick | sparse file / allocated file |
 
 Record Size and Compression are ZFS settings: they are ignored.
+
+## Drive interface extension
+
+Drive has no screen for CHAP. This repository adds one, without modifying any Ubiquiti file:
+
+1. `nas/nginx/shared-runnable-iscsi-ext.conf` makes nginx append a short loader to the main script of Drive (`swai-<version>.js`) when it serves it;
+2. the loader fetches `server/ext/drive.js`, which `unas-iscsid` serves behind the UniFi OS session;
+3. the script shows a "CHAP authentication" panel while the Host Group Editor is open.
+
+The panel floats above the page. It depends on the address of the editor only, not on the markup of one Drive version.
+
+| Call | Role |
+|---|---|
+| `GET /api/v2/iscsi/ext/drive.js` | the extension script |
+| `GET /api/v2/iscsi/ext/host-groups/{id}/chap` | `{"enabled", "username"}`; the secret is never sent back |
+| `PATCH /api/v2/iscsi/ext/host-groups/{id}/chap` | `{"enabled", "username", "secret"}`; same role and CSRF token as every other change |
+
+The user name has 1 to 63 characters and the secret 12 to 32, without space, quote or backslash. Every host of the group logs in with the same credentials; a host added later gets them too. Hosts that are connected stay connected: they only present the credentials at their next login.
+
+The first time, the browser must fetch the main script of Drive again. It keeps it in its cache and a forced refresh does not fetch it: empty the cache from the developer tools, or open a private window. `/data/unifi-core/logs/nginx-access.log` on the NAS shows whether `ext/drive.js` was requested.
+
+The script also widens the Host Group names in the LUN panel, which Drive 4.6.4 cuts ("chap-t..."). This correction has not been checked on screen.
 
 ## Parameters
 
@@ -341,7 +365,9 @@ docker run --rm --privileged -v "$PWD:/repo:ro" debian:trixie bash /repo/tests/t
 - The installation procedure has not been run from start to finish on a factory-fresh NAS.
 - One device, one firmware, two Drive versions. The rule that shows the iSCSI screens looks for the exact text Drive 4.6.4 answers; another Drive version may answer differently, and the menu would then not appear.
 - A single btrfs pool. ZFS pools are not concerned: Drive handles iSCSI itself there.
-- No CHAP: hosts are filtered by their IQN only, and the portal listens on every network interface.
+- CHAP is one-way, with one set of credentials for all the hosts of a Host Group. Without CHAP, hosts are filtered by their IQN only. The portal listens on every network interface.
+- The CHAP secret is stored in clear in `saveconfig.json` and in its copy under `/persistent`, both readable by root only, as LIO does.
+- The extension depends on the name `swai-<version>.js` of the main script of Drive and on nginx's addition module. If a Drive update renames the script, the panel no longer appears and Drive is untouched. If nginx refuses the rule, `nginx-apply.sh` withdraws the three rules together and the iSCSI menu disappears.
 - The name, size, provisioning type and Sync of a LUN are fixed when it is created.
 - Deleting a LUN erases its image file, with no recycle bin.
 - A thin LUN can fill the volume shared with Drive.
