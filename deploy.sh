@@ -8,7 +8,7 @@ set -euo pipefail
 
 HERE=$(cd "$(dirname "$0")" && pwd)
 BASE=/persistent/unas-iscsi
-SCRIPTS="install.sh load-modules.sh nginx-apply.sh create-lun-storage.sh"
+SCRIPTS="install.sh load-modules.sh nginx-apply.sh create-lun-storage.sh uninstall.sh"
 
 # Print an error with its remediation and stop.
 fail() { echo "deploy: ERROR: $*" >&2; exit 1; }
