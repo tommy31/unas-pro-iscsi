@@ -2,10 +2,10 @@
 # Test nginx-apply.sh against a fake nginx. Each case runs a copy of the script pointed at its own
 # temporary directories: nothing is written outside them.
 # Usage (the script under test requires root, so run it in a container):
-#   docker run --rm -v "$PWD/nas:/nas:ro" debian:trixie bash /nas/test-nginx-apply.sh
+#   docker run --rm -v "$PWD:/repo:ro" debian:trixie bash /repo/tests/test-nginx-apply.sh
 set -uo pipefail
 
-HERE=$(cd "$(dirname "$0")" && pwd)
+NAS=$(cd "$(dirname "$0")/../nas" && pwd)
 failures=0
 
 # Report one expectation and count it when it fails.
@@ -43,7 +43,7 @@ new_case() {
     DEST=$ROOT/http
     CALLS=$ROOT/nginx.calls
     mkdir -p "$BASE/nginx" "$DEST" "$ROOT/bin"
-    cp "$HERE"/nginx/shared-runnable-iscsi-*.conf "$BASE/nginx/"
+    cp "$NAS"/nginx/shared-runnable-iscsi-*.conf "$BASE/nginx/"
     echo "location /proxy/drive/ {}" > "$DEST/shared-runnable-drive.conf"
     echo "upstream drive_api_backend {}" > "$DEST/upstream-drive_api_backend.conf"
     touch -d "1 minute ago" "$DEST"
@@ -67,12 +67,12 @@ run() {
     for pair in "$@"; do
         expr="$expr;s|^${pair%%=*}=.*|$pair|"
     done
-    sed "$expr" "$HERE/nginx-apply.sh" > "$ROOT/apply.sh"
+    sed "$expr" "$NAS/nginx-apply.sh" > "$ROOT/apply.sh"
     PATH="$ROOT/bin:$PATH" bash "$ROOT/apply.sh" >"$ROOT/run.log" 2>&1
 }
 
 [ "$(id -u)" -eq 0 ] || { echo "ERROR: nginx-apply.sh requires root; run this test in a container (see Usage)" >&2; exit 1; }
-[ -r "$HERE/nginx-apply.sh" ] || { echo "ERROR: $HERE/nginx-apply.sh not found" >&2; exit 1; }
+[ -r "$NAS/nginx-apply.sh" ] || { echo "ERROR: $NAS/nginx-apply.sh not found" >&2; exit 1; }
 
 new_case
 run
