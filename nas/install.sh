@@ -2,14 +2,15 @@
 # Install the UNAS iSCSI boot integration from /persistent/unas-iscsi into systemd: kernel modules,
 # target restore, the API service of the Drive iSCSI screens and its nginx rules.
 # Usage: bash /persistent/unas-iscsi/install.sh
+# Run create-lun-storage.sh once before the first install.
 # Safe to run again, for example after a firmware update reset the root overlay.
 set -euo pipefail
 
 BASE=/persistent/unas-iscsi
+SETTINGS=$BASE/settings.env
 UNITDIR=/etc/systemd/system
 DROPIN_DIR=$UNITDIR/rtslib-fb-targetctl.service.d
 SAVECONFIG=/etc/rtslib-fb-target/saveconfig.json
-DRIVE_VOLUME=/volume/bb5f4058-8cae-48e0-86f1-ca6da9550d2e
 UNITS="unas-iscsi-modules.service mnt-iscsi.mount unas-iscsi-backup.path unas-iscsi-backup.service unas-iscsid.service unas-iscsi-nginx.service"
 NGINX_RULES="shared-runnable-iscsi-flag.conf shared-runnable-iscsi-api.conf"
 # Started, never restarted: stopping rtslib-fb-targetctl.service clears every target from LIO.
@@ -22,9 +23,22 @@ RESTARTED="unas-iscsid.service unas-iscsi-nginx.service"
 # Print an error with its remediation and stop.
 fail() { echo "unas-iscsi: ERROR: $*" >&2; exit 1; }
 
+# Print the value of one setting, read without executing the settings file.
+setting() { sed -n "s/^$1=//p" "$SETTINGS" | tail -n 1; }
+
 [ "$(id -u)" -eq 0 ] || fail "must run as root"
+[ -r "$SETTINGS" ] || fail "missing $SETTINGS; copy settings.env.example to settings.env and set POOL_UUID"
+POOL_UUID=$(setting POOL_UUID)
+[[ "$POOL_UUID" =~ ^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$ ]] \
+    || fail "POOL_UUID in $SETTINGS is not a pool identifier; list them with: findmnt -rn -t btrfs -o TARGET | grep '^/volume/'"
+DRIVE_VOLUME=/volume/$POOL_UUID
 # Starting the iSCSI stack mounts the pool device a second time, which is only safe once Drive has its volume.
-mountpoint -q "$DRIVE_VOLUME" || fail "Drive volume $DRIVE_VOLUME is not mounted; fix the NAS storage first"
+mountpoint -q "$DRIVE_VOLUME" || fail "Drive volume $DRIVE_VOLUME is not mounted; check POOL_UUID, or fix the NAS storage first"
+# The mount unit finds the pool by its file system identifier, which Drive also uses as the volume name.
+[ "$(findmnt -no UUID "$DRIVE_VOLUME")" = "$POOL_UUID" ] \
+    || fail "the file system mounted on $DRIVE_VOLUME does not carry the identifier $POOL_UUID; this storage layout is not supported"
+subvolumes=$(btrfs subvolume list -a "$DRIVE_VOLUME") || fail "cannot list the subvolumes of $DRIVE_VOLUME"
+grep -q '/@iscsi$' <<<"$subvolumes" || fail "no @iscsi subvolume in the pool; run: bash $BASE/create-lun-storage.sh"
 [ -d "$BASE/modules/$(uname -r)" ] || fail "no modules for kernel $(uname -r) in $BASE/modules; rebuild them with build.sh"
 [ -r "$BASE/load-modules.sh" ] || fail "missing $BASE/load-modules.sh"
 [ -r "$BASE/nginx-apply.sh" ] || fail "missing $BASE/nginx-apply.sh"
@@ -38,8 +52,9 @@ for unit in $UNITS 10-unas-iscsi.conf; do
     [ -r "$BASE/units/$unit" ] || fail "missing $BASE/units/$unit"
 done
 
+# The units are templates: the pool identifier is written into them here.
 for unit in $UNITS; do
-    install -m 0644 "$BASE/units/$unit" "$UNITDIR/$unit"
+    sed "s/@POOL_UUID@/$POOL_UUID/g" "$BASE/units/$unit" | install -m 0644 /dev/stdin "$UNITDIR/$unit"
 done
 install -d -m 0755 "$DROPIN_DIR" /mnt/iscsi
 install -m 0644 "$BASE/units/10-unas-iscsi.conf" "$DROPIN_DIR/10-unas-iscsi.conf"

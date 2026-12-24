@@ -1,0 +1,265 @@
+#!/bin/bash
+# Test install.sh against fake systemctl, targetctl, mountpoint, findmnt and btrfs. Each case runs a copy of the
+# script pointed at its own temporary root: nothing is written outside it.
+# Usage (the script under test requires root, so run it in a container):
+#   docker run --rm -v "$PWD:/repo:ro" debian:trixie bash /repo/tests/test-install.sh
+set -uo pipefail
+
+NAS=$(cd "$(dirname "$0")/../nas" && pwd)
+UUID=11111111-2222-3333-4444-555555555555
+UNITS="unas-iscsi-modules.service mnt-iscsi.mount unas-iscsi-backup.path unas-iscsi-backup.service unas-iscsid.service unas-iscsi-nginx.service"
+failures=0
+
+# Report one expectation and count it when it fails.
+check() {
+    local label=$1
+    shift
+    if "$@"; then
+        echo "ok   $label"
+    else
+        echo "FAIL $label"
+        failures=$((failures + 1))
+    fi
+}
+
+# Start a case: a NAS root holding a complete /persistent/unas-iscsi, a mounted Drive volume with its
+# @iscsi subvolume, fake system commands, and a copy of install.sh that only knows this root.
+new_case() {
+    ROOT=$(mktemp -d)
+    BASE=$ROOT/persistent/unas-iscsi
+    UNITDIR=$ROOT/etc/systemd/system
+    RTSLIB=$ROOT/etc/rtslib-fb-target
+    CALLS=$ROOT/systemctl.calls
+    STATE=$ROOT/state
+    BIN=$ROOT/bin
+    mkdir -p "$BASE/ui" "$BASE/modules/$(uname -r)" "$UNITDIR" "$STATE" "$BIN"
+    cp "$NAS/load-modules.sh" "$NAS/nginx-apply.sh" "$BASE/"
+    cp -R "$NAS/units" "$NAS/nginx" "$BASE/"
+    cp "$NAS/ui/lio_apply.py" "$BASE/ui/"
+    printf '#!/bin/sh\n' > "$BASE/ui/unas-iscsid"
+    chmod 755 "$BASE/ui/unas-iscsid"
+    printf 'POOL_UUID=%s\n' "$UUID" > "$BASE/settings.env"
+    : > "$CALLS"
+    touch "$STATE/mounted" "$STATE/iscsi-subvolume"
+    printf '#!/bin/sh\necho "$*" >> "%s"\n' "$CALLS" > "$BIN/systemctl"
+    printf '#!/bin/sh\nexit 0\n' > "$BIN/targetctl"
+    printf '#!/bin/sh\n[ -e "%s/mounted" ]\n' "$STATE" > "$BIN/mountpoint"
+    echo "$UUID" > "$STATE/fs-uuid"
+    printf '#!/bin/sh\ncat "%s/fs-uuid"\n' "$STATE" > "$BIN/findmnt"
+    printf '#!/bin/sh\necho "ID 256 gen 10 top level 5 path <FS_TREE>/@unifi"\nif [ -e "%s/iscsi-subvolume" ]; then echo "ID 758 gen 10 top level 5 path <FS_TREE>/@iscsi"; fi\n' "$STATE" > "$BIN/btrfs"
+    chmod 755 "$BIN"/*
+    sed -e "s#/persistent/#$ROOT/persistent/#g" -e "s#/etc/#$ROOT/etc/#g" \
+        -e "s#/mnt/iscsi#$ROOT/mnt/iscsi#g" -e "s#=/volume/#=$ROOT/volume/#g" \
+        "$NAS/install.sh" > "$ROOT/install.sh"
+}
+
+# Run the copy under test with the fake commands first in the PATH.
+run_install() {
+    PATH="$BIN:$PATH" bash "$ROOT/install.sh" > "$ROOT/output" 2>&1
+    STATUS=$?
+}
+
+# Tell whether no command of the copy under test names a system path outside its root.
+confined() { ! grep -qE "(^|[ =\"'])/(persistent|etc|mnt|volume)(/|\$| )" < <(grep -v '^ *#' "$ROOT/install.sh"); }
+
+# Tell whether the script succeeded.
+succeeded() { [ "$STATUS" -eq 0 ]; }
+
+# Tell whether the script stopped with status 1 and an error naming the given text.
+failed_with() { [ "$STATUS" -eq 1 ] && grep -q "ERROR: .*$1" "$ROOT/output"; }
+
+# Tell whether systemctl received exactly this command line.
+called() { grep -qxF -- "$1" "$CALLS"; }
+
+# Tell whether no systemctl command line matches the expression.
+never_called() { ! grep -qE -- "$1" "$CALLS"; }
+
+# Tell whether nothing was installed and systemd was left alone.
+nothing_installed() { [ -z "$(ls -A "$UNITDIR")" ] && [ ! -s "$CALLS" ] && [ ! -e "$RTSLIB" ] && [ ! -e "$ROOT/mnt" ]; }
+
+# Tell whether every unit is installed with mode 644.
+units_installed() {
+    local unit
+    for unit in $UNITS; do
+        [ "$(stat -c %a "$UNITDIR/$unit" 2>/dev/null)" = 644 ] || return 1
+    done
+}
+
+# Tell whether no installed unit still holds the template marker.
+no_marker_left() { ! grep -rq '@POOL_UUID@' "$UNITDIR"; }
+
+# Tell whether the file has the given octal mode.
+has_mode() { [ "$(stat -c %a "$1" 2>/dev/null)" = "$2" ]; }
+
+[ "$(id -u)" -eq 0 ] || { echo "run as root, in a container (see the header)"; exit 2; }
+[ -r "$NAS/install.sh" ] || { echo "$NAS/install.sh not found"; exit 2; }
+
+echo "== first install, no saved target configuration"
+new_case
+check "copy under test writes nowhere outside its root" confined
+run_install
+check "exit status 0" succeeded
+check "six units installed, mode 644" units_installed
+check "no template marker left in the installed units" no_marker_left
+check "mount unit asserts the Drive volume of the settings" grep -qx "AssertPathIsMountPoint=/volume/$UUID" "$UNITDIR/mnt-iscsi.mount"
+check "mount unit mounts the pool of the settings" grep -qx "What=/dev/disk/by-uuid/$UUID" "$UNITDIR/mnt-iscsi.mount"
+check "API service gets the pool identifier" grep -q -- "-pool-id $UUID" "$UNITDIR/unas-iscsid.service"
+check "drop-in of rtslib-fb-targetctl installed" has_mode "$UNITDIR/rtslib-fb-targetctl.service.d/10-unas-iscsi.conf" 644
+check "LUN mount point created" test -d "$ROOT/mnt/iscsi"
+check "rtslib directory mode 700" has_mode "$RTSLIB" 700
+check "rtslib backup directory mode 700" has_mode "$RTSLIB/backup" 700
+check "systemd reloaded" called "daemon-reload"
+check "five units enabled" called "enable unas-iscsi-modules.service unas-iscsi-backup.path rtslib-fb-targetctl.service unas-iscsid.service unas-iscsi-nginx.service"
+check "modules, backup watch and target restore started" called "start unas-iscsi-modules.service unas-iscsi-backup.path rtslib-fb-targetctl.service"
+check "API service and nginx rules restarted" called "restart unas-iscsid.service unas-iscsi-nginx.service"
+check "target restore never restarted nor stopped" never_called "^(restart|stop|try-restart|reload) .*rtslib-fb-targetctl"
+check "mount unit never enabled nor started directly" never_called "mnt-iscsi.mount"
+check "no backup run without a saved configuration" never_called "unas-iscsi-backup.service"
+check "no target configuration invented" test ! -e "$RTSLIB/saveconfig.json"
+
+echo "== second run on the same NAS"
+: > "$CALLS"
+run_install
+check "exit status 0" succeeded
+check "units still installed, mode 644" units_installed
+check "no template marker left" no_marker_left
+check "target restore never restarted nor stopped" never_called "^(restart|stop|try-restart|reload) .*rtslib-fb-targetctl"
+
+echo "== rtslib directory created by the package without the search bit"
+new_case
+mkdir -p "$RTSLIB/backup"
+chmod 600 "$RTSLIB/backup" "$RTSLIB"
+run_install
+check "exit status 0" succeeded
+check "rtslib directory mode 700" has_mode "$RTSLIB" 700
+check "rtslib backup directory mode 700" has_mode "$RTSLIB/backup" 700
+
+echo "== after a firmware update: saved configuration only in /persistent"
+new_case
+echo '{"saved": "in persistent"}' > "$BASE/saveconfig.json"
+run_install
+check "exit status 0" succeeded
+check "configuration restored" cmp -s "$BASE/saveconfig.json" "$RTSLIB/saveconfig.json"
+check "restored configuration mode 600" has_mode "$RTSLIB/saveconfig.json" 600
+check "backup run once the configuration exists" called "start unas-iscsi-backup.service"
+
+echo "== live configuration newer than the saved copy"
+new_case
+mkdir -p "$RTSLIB"
+echo '{"saved": "live"}' > "$RTSLIB/saveconfig.json"
+echo '{"saved": "in persistent"}' > "$BASE/saveconfig.json"
+run_install
+check "exit status 0" succeeded
+check "live configuration kept" grep -q live "$RTSLIB/saveconfig.json"
+
+echo "== settings file missing"
+new_case
+mv "$BASE/settings.env" "$ROOT/settings.moved"
+run_install
+check "stops, names settings.env.example" failed_with "settings.env.example"
+check "nothing installed" nothing_installed
+
+echo "== POOL_UUID left empty"
+new_case
+printf 'POOL_UUID=\n' > "$BASE/settings.env"
+run_install
+check "stops, explains how to list the pools" failed_with "findmnt"
+check "nothing installed" nothing_installed
+
+echo "== POOL_UUID holding a shell command"
+new_case
+# shellcheck disable=SC2016 # the command substitution must reach the settings file unexpanded
+printf 'POOL_UUID=$(touch %s/injected)\n' "$ROOT" > "$BASE/settings.env"
+run_install
+check "stops" failed_with "not a pool identifier"
+check "the command was not executed" test ! -e "$ROOT/injected"
+check "nothing installed" nothing_installed
+
+echo "== POOL_UUID followed by a second command"
+new_case
+printf 'POOL_UUID=%s; touch %s/injected\n' "$UUID" "$ROOT" > "$BASE/settings.env"
+run_install
+check "stops" failed_with "not a pool identifier"
+check "the command was not executed" test ! -e "$ROOT/injected"
+check "nothing installed" nothing_installed
+
+echo "== POOL_UUID in upper case"
+new_case
+printf 'POOL_UUID=%s\n' "AAAAAAAA-2222-3333-4444-555555555555" > "$BASE/settings.env"
+run_install
+check "stops" failed_with "not a pool identifier"
+check "nothing installed" nothing_installed
+
+echo "== POOL_UUID set twice"
+new_case
+printf 'POOL_UUID=99999999-2222-3333-4444-555555555555\nPOOL_UUID=%s\n' "$UUID" > "$BASE/settings.env"
+run_install
+check "exit status 0" succeeded
+check "the last value is used" grep -qx "What=/dev/disk/by-uuid/$UUID" "$UNITDIR/mnt-iscsi.mount"
+
+echo "== Drive volume not mounted"
+new_case
+mv "$STATE/mounted" "$STATE/unmounted"
+run_install
+check "stops, names the volume" failed_with "/volume/$UUID is not mounted"
+check "nothing installed" nothing_installed
+
+echo "== volume directory named differently from its file system"
+new_case
+echo "99999999-2222-3333-4444-555555555555" > "$STATE/fs-uuid"
+run_install
+check "stops, says the layout is not supported" failed_with "not supported"
+check "nothing installed" nothing_installed
+
+echo "== no @iscsi subvolume yet"
+new_case
+mv "$STATE/iscsi-subvolume" "$STATE/no-iscsi-subvolume"
+run_install
+check "stops, names create-lun-storage.sh" failed_with "create-lun-storage.sh"
+check "nothing installed" nothing_installed
+
+echo "== no modules for the running kernel"
+new_case
+mv "$BASE/modules/$(uname -r)" "$BASE/modules/0.0.0-other"
+run_install
+check "stops, names build.sh" failed_with "build.sh"
+check "nothing installed" nothing_installed
+
+echo "== service binary not executable"
+new_case
+chmod 644 "$BASE/ui/unas-iscsid"
+run_install
+check "stops, names the binary" failed_with "unas-iscsid"
+check "nothing installed" nothing_installed
+
+echo "== one nginx rule missing"
+new_case
+mv "$BASE/nginx/shared-runnable-iscsi-flag.conf" "$ROOT/flag.moved"
+run_install
+check "stops, names the rule" failed_with "shared-runnable-iscsi-flag.conf"
+check "nothing installed" nothing_installed
+
+echo "== one unit missing"
+new_case
+mv "$BASE/units/unas-iscsi-nginx.service" "$ROOT/unit.moved"
+run_install
+check "stops, names the unit" failed_with "unas-iscsi-nginx.service"
+check "nothing installed" nothing_installed
+
+echo "== targetcli-fb not installed"
+new_case
+mv "$BIN/targetctl" "$ROOT/targetctl.moved"
+run_install
+check "stops, gives the apt command" failed_with "apt-get install --no-install-recommends targetcli-fb"
+check "nothing installed" nothing_installed
+
+echo "== not root"
+new_case
+printf '#!/bin/sh\necho 1000\n' > "$BIN/id"
+chmod 755 "$BIN/id"
+run_install
+check "stops" failed_with "must run as root"
+check "nothing installed" nothing_installed
+
+echo "failures: $failures"
+[ "$failures" -eq 0 ]
