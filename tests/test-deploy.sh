@@ -1,0 +1,169 @@
+#!/bin/bash
+# Test deploy.sh against a fake ssh that runs the remote commands in this container, which plays the NAS.
+# Each case deploys from its own copy of the repository.
+# Usage (deploy.sh writes to /persistent/unas-iscsi, so run it in a disposable container):
+#   docker run --rm -v "$PWD:/repo:ro" debian:trixie bash /repo/tests/test-deploy.sh
+set -uo pipefail
+
+REPO=$(cd "$(dirname "$0")/.." && pwd)
+BASE=/persistent/unas-iscsi
+KERNEL=$(uname -r)
+SCRIPTS="install.sh load-modules.sh nginx-apply.sh create-lun-storage.sh"
+failures=0
+
+# Report one expectation and count it when it fails.
+check() {
+    local label=$1
+    shift
+    if "$@"; then
+        echo "ok   $label"
+    else
+        echo "FAIL $label"
+        failures=$((failures + 1))
+    fi
+}
+
+# Start a case: a repository holding the sources, filled-in settings, a built service binary and
+# modules built for the kernel of the "NAS", plus a fake ssh that records its arguments.
+new_case() {
+    TREE=$(mktemp -d)
+    CALLS=$TREE/ssh.calls
+    BIN=$TREE/bin
+    mkdir -p "$TREE/out/ui" "$TREE/out/modules/$KERNEL" "$BIN"
+    cp "$REPO/deploy.sh" "$TREE/"
+    cp -R "$REPO/nas" "$TREE/nas"
+    printf 'POOL_UUID=11111111-2222-3333-4444-555555555555\n' > "$TREE/nas/settings.env"
+    chmod 644 "$TREE/nas/settings.env"
+    printf '#!/bin/sh\n' > "$TREE/out/ui/unas-iscsid"
+    chmod 755 "$TREE/out/ui/unas-iscsid"
+    for name in target_core_mod target_core_file iscsi_target_mod; do
+        echo "module $name of $TREE" > "$TREE/out/modules/$KERNEL/$name.ko"
+    done
+    (cd "$TREE/out/modules/$KERNEL" && sha256sum ./*.ko > SHA256SUMS)
+    : > "$CALLS"
+    cat > "$BIN/ssh" <<EOF
+#!/bin/bash
+# Fake ssh: record the arguments, skip the options and the host, run the command here.
+echo "\$*" >> "$CALLS"
+[ ! -e "$TREE/ssh-down" ] || exit 255
+while [ \$# -gt 0 ]; do
+    case \$1 in
+        -o|-i|-p) shift 2 ;;
+        -*) shift ;;
+        *) break ;;
+    esac
+done
+shift
+exec bash -c "\$*"
+EOF
+    chmod 755 "$BIN/ssh"
+}
+
+# Run deploy.sh of the case with the fake ssh first in the PATH.
+run_deploy() {
+    PATH="$BIN:$PATH" bash "$TREE/deploy.sh" "$@" > "$TREE/output" 2>&1
+    STATUS=$?
+}
+
+# Tell whether deploy.sh succeeded.
+succeeded() { [ "$STATUS" -eq 0 ]; }
+
+# Tell whether deploy.sh stopped with status 1 and an error naming the given text.
+failed_with() { [ "$STATUS" -eq 1 ] && grep -q "ERROR: .*$1" "$TREE/output"; }
+
+# Tell whether ssh was never called.
+ssh_untouched() { [ ! -s "$CALLS" ]; }
+
+# Tell whether the path has the given octal mode and belongs to root.
+root_with_mode() { [ "$(stat -c '%a %U' "$1" 2>/dev/null)" = "$2 root" ]; }
+
+# Tell whether every script is on the NAS, executable.
+scripts_deployed() {
+    local script
+    for script in $SCRIPTS; do
+        root_with_mode "$BASE/$script" 755 || return 1
+    done
+}
+
+# Tell whether the units and nginx rules on the NAS are the ones of the repository.
+units_and_rules_deployed() { diff -r "$TREE/nas/units" "$BASE/units" > /dev/null && diff -r "$TREE/nas/nginx" "$BASE/nginx" > /dev/null; }
+
+# Tell whether the modules on the NAS match their checksums and come from this case.
+modules_deployed() { (cd "$BASE/modules/$KERNEL" && sha256sum --quiet -c SHA256SUMS) && grep -q "$TREE" "$BASE/modules/$KERNEL/target_core_mod.ko"; }
+
+[ "$(id -u)" -eq 0 ] || { echo "run as root, in a container (see the header)"; exit 2; }
+[ ! -e "$BASE" ] || { echo "$BASE already exists: run in a disposable container (see the header)"; exit 2; }
+
+echo "== no NAS address"
+new_case
+run_deploy
+check "stops, gives the usage" failed_with "usage: ./deploy.sh"
+check "ssh never called" ssh_untouched
+
+echo "== settings not filled in"
+new_case
+mv "$TREE/nas/settings.env" "$TREE/settings.moved"
+run_deploy root@nas
+check "stops, names settings.env.example" failed_with "settings.env.example"
+check "ssh never called" ssh_untouched
+
+echo "== service binary not built"
+new_case
+mv "$TREE/out/ui/unas-iscsid" "$TREE/binary.moved"
+run_deploy root@nas
+check "stops, names the binary" failed_with "out/ui/unas-iscsid"
+check "ssh never called" ssh_untouched
+
+echo "== NAS unreachable"
+new_case
+touch "$TREE/ssh-down"
+run_deploy root@nas
+check "stops, says SSH failed" failed_with "cannot run a command on root@nas"
+check "nothing copied" test ! -e "$BASE"
+
+echo "== modules built for another kernel"
+new_case
+mv "$TREE/out/modules/$KERNEL" "$TREE/out/modules/0.0.0-other"
+run_deploy root@nas
+check "stops, names the kernel of the NAS" failed_with "($KERNEL)"
+check "nothing copied" test ! -e "$BASE"
+
+echo "== first copy, with SSH options"
+new_case
+run_deploy root@nas -i /keys/unas -p 2222
+check "exit status 0" succeeded
+check "SSH options passed on, before the address" grep -q -- "-i /keys/unas -p 2222 root@nas " "$CALLS"
+check "directory reserved to root" root_with_mode "$BASE" 700
+check "four scripts, executable, owned by root" scripts_deployed
+check "settings readable by root only" root_with_mode "$BASE/settings.env" 600
+check "settings are the ones of the repository" cmp -s "$TREE/nas/settings.env" "$BASE/settings.env"
+check "units and nginx rules copied" units_and_rules_deployed
+check "service binary executable" root_with_mode "$BASE/ui/unas-iscsid" 755
+check "LIO helper copied" cmp -s "$TREE/nas/ui/lio_apply.py" "$BASE/ui/lio_apply.py"
+check "modules copied, checksums match" modules_deployed
+check "settings example not copied" test ! -e "$BASE/settings.env.example"
+check "helper tests not copied" test ! -e "$BASE/ui/test_lio_apply.py"
+check "says what to run next" grep -q "create-lun-storage.sh (first install only), then bash $BASE/install.sh" "$TREE/output"
+
+echo "== a module damaged on the way"
+new_case
+echo "truncated" > "$TREE/out/modules/$KERNEL/iscsi_target_mod.ko"
+run_deploy root@nas
+check "stops, says the files do not match" failed_with "do not match"
+
+echo "== copy again over an installation whose service is running"
+new_case
+echo "saved targets" > "$BASE/saveconfig.json"
+cp /bin/sleep "$BASE/ui/unas-iscsid"
+"$BASE/ui/unas-iscsid" 300 &
+RUNNING=$!
+run_deploy root@nas
+check "exit status 0" succeeded
+check "modules replaced, checksums match" modules_deployed
+check "binary of the running service replaced" cmp -s "$TREE/out/ui/unas-iscsid" "$BASE/ui/unas-iscsid"
+check "the running service was not stopped" kill -0 "$RUNNING"
+check "saved target configuration kept" grep -q "saved targets" "$BASE/saveconfig.json"
+kill "$RUNNING"
+
+echo "failures: $failures"
+[ "$failures" -eq 0 ]
