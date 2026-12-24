@@ -1,5 +1,5 @@
-# End-to-end test of the UNAS iSCSI LUN from cluster-1 (Talos, iscsi-tools extension).
-# Static volume: no CSI driver required. Applied once on Talos v1.14.8, where it fails: the kubelet has no iscsiadm.
+# End-to-end test of the UNAS iSCSI LUN from cluster-1.
+# Static volume: no CSI driver required.
 # Apply:   kubectl --context admin@cluster-1 apply -f test-iscsi.yaml
 # Result:  kubectl --context admin@cluster-1 -n unas-iscsi-test logs pod/iscsi-check
 # Remove:  kubectl --context admin@cluster-1 delete -f test-iscsi.yaml
