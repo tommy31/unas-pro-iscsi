@@ -57,7 +57,7 @@ The files copied from the NAS (`from-unas/`), the build outputs (`out/`) and `na
 
 Each step says where it runs. Steps 1 to 5 only read the NAS. Step 6 copies files to it and starts nothing. Steps 7 to 9 install and start.
 
-Status of this procedure: the scripts are tested in containers (see [Tests](#tests)), and `deploy.sh` was run from macOS against a container standing in for the NAS. The modules built by step 3 are byte-identical to the ones running on the test NAS. The procedure as a whole has not been run on a factory-fresh NAS: the test NAS was set up by hand, step by step, before these scripts existed.
+Status of this procedure: the scripts are tested in containers (see [Tests](#tests)), and `deploy.sh` was run from macOS against a container standing in for the NAS. The modules built by step 3 are byte-identical to the ones running on the test NAS. `deploy.sh` and `install.sh` were then run on the test NAS, over the installation made by hand before these scripts existed: Drive, SMB, NFS and iSCSI kept working, and the targets were not interrupted. Not done: `create-lun-storage.sh` on a NAS, and the procedure as a whole on a factory-fresh NAS.
 
 **1. Workstation: get the code and name the NAS**
 
