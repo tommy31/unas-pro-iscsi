@@ -23,6 +23,8 @@ UniFi Drive contient des écrans iSCSI, mais son serveur les refuse sur un pool 
 | `build.sh` | compile les modules LIO dans un conteneur Debian 13 arm64 |
 | `nas/load-modules.sh` | charge les modules au démarrage du NAS |
 | `nas/install.sh` | installe les unités systemd sur le NAS |
+| `nas/nginx-apply.sh` | remet les règles nginx en place après chaque démarrage de nginx |
+| `nas/test-nginx-apply.sh` | teste `nginx-apply.sh` contre un faux nginx |
 | `nas/units/` | unités systemd |
 | `nas/nginx/` | règles nginx : affichage des écrans iSCSI et routage vers `unas-iscsid` |
 | `nas/ui/lio_apply.py` | applique une modification à LIO avec `rtslib-fb`, puis sauvegarde la configuration |
@@ -48,11 +50,13 @@ Les fichiers vivent dans `/persistent/unas-iscsi/` :
 | Chemin sur le NAS | Source |
 |---|---|
 | `modules/<version du noyau>/` | modules allégés et leur `SHA256SUMS` |
-| `load-modules.sh`, `install.sh`, `units/` | `nas/` |
+| `load-modules.sh`, `install.sh`, `nginx-apply.sh`, `units/`, `nginx/` | `nas/` |
 | `ui/unas-iscsid` | binaire compilé depuis `server/` |
 | `ui/lio_apply.py` | `nas/ui/lio_apply.py` |
 
 `install.sh` exige le paquet `targetcli-fb` et un volume de Drive monté. Il ne faut jamais monter le pool avant le démon de stockage d'Ubiquiti (`usd`) : celui-ci ne monte le volume de Drive que si le périphérique n'est monté nulle part.
+
+`nginx.service` vide son dossier de règles (`/data/unifi-core/config/http/`) à chaque démarrage. `unas-iscsi-nginx.service` y remet les deux règles iSCSI une fois celles de Drive réécrites, et les retire si `nginx -t` les refuse.
 
 Les LUN sont des fichiers image dans `/mnt/iscsi`, un sous-volume btrfs `@iscsi` sans copie sur écriture.
 
@@ -96,6 +100,12 @@ Tests du script LIO :
 docker run --rm -v "$PWD/nas/ui:/ui:ro" debian:trixie bash -c 'apt-get update -qq && apt-get install -y -qq --no-install-recommends python3 >/dev/null && cd /tmp && cp /ui/*.py . && python3 -m unittest -q test_lio_apply'
 ```
 
+Tests de `nginx-apply.sh` :
+
+```bash
+docker run --rm -v "$PWD/nas:/nas:ro" debian:trixie bash /nas/test-nginx-apply.sh
+```
+
 Compilation du binaire arm64 :
 
 ```bash
@@ -109,7 +119,7 @@ mkdir -p out/ui && docker run --rm -v "$PWD/server:/src:ro" -v "$PWD/out/ui:/out
 - Supprimer un LUN efface son fichier image, sans corbeille.
 - Un LUN thin peut remplir le volume partagé avec Drive.
 - Le noyau du UNAS Pro n'a ni seccomp ni filtrage BPF par cgroup : le service a `CAP_SYS_ADMIN` et doit être considéré comme un service root.
-- Le démarrage automatique de `unas-iscsid` et la remise en place des règles nginx après une mise à jour ne sont pas encore couverts par `install.sh`.
+- Le démarrage automatique de `unas-iscsid` et la remise en place des règles nginx n'ont pas encore été validés par un redémarrage du NAS.
 
 ## Documentation
 

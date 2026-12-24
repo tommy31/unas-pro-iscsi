@@ -1,5 +1,5 @@
 [Unit]
-Description=iSCSI API for the UniFi Drive web UI (lists LIO, creates and deletes LUNs and host groups)
+Description=iSCSI API for the UniFi Drive web UI (lists LIO, creates, edits and deletes LUNs and host groups)
 # Ordering only: this unit must never pull the LUN mount, which has to wait for the Drive volume.
 After=network.target mnt-iscsi.mount rtslib-fb-targetctl.service
 
