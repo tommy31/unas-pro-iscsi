@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -50,9 +51,10 @@ type hostGroupJSON struct {
 
 // api answers the read calls of the Drive UI from the live LIO state.
 type api struct {
-	lio    lioReader
-	poolID string
-	nics   func() (map[string][]net.IP, error)
+	lio     lioReader
+	poolID  string
+	nics    func() (map[string][]net.IP, error)
+	extents func(ctx context.Context, path string) ([]extent, error)
 }
 
 // hostGroupID derives a stable, URL-safe identifier from a target IQN.
