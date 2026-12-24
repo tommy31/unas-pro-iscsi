@@ -2,7 +2,7 @@
 
 iSCSI on a Ubiquiti UNAS Pro, driven from the iSCSI screens of UniFi Drive.
 
-Tested on a single device: UniFi OS 6.0.20, UniFi Drive 4.6.4, kernel `5.10.216-alpine-unas` (arm64), btrfs pool.
+Tested on a single device: UniFi OS 6.0.20, UniFi Drive 4.6.4, kernel `5.10.216-alpine-unas` (arm64), one btrfs pool.
 
 ## Warning
 
@@ -16,51 +16,184 @@ UniFi Drive ships iSCSI screens, but its server refuses them on a btrfs pool and
 2. loading these modules and restoring the targets at boot, after the Drive volume is mounted;
 3. a service, `unas-iscsid`, that answers the iSCSI calls of the Drive screens by driving LIO.
 
+## How it works
+
+- The LUNs are image files in `/mnt/iscsi`, a btrfs subvolume `@iscsi` of the pool, next to the subvolume Drive uses, with copy-on-write off.
+- Ubiquiti's storage daemon (`usd`) only mounts the Drive volume if the pool device is mounted nowhere. The `@iscsi` mount is therefore ordered after `usd`, refuses to start without the Drive volume, and is only pulled in by the target restore (`rtslib-fb-targetctl.service`).
+- An nginx rule changes one value in the answer of Drive's own server, which makes the Drive interface show its iSCSI screens. A second rule routes the iSCSI calls of these screens to `unas-iscsid`, which listens on the loopback only.
+- `nginx.service` empties its rules directory (`/data/unifi-core/config/http/`) each time it starts. `unas-iscsi-nginx.service` puts the two rules back once the Drive rules have been written again, and removes them if `nginx -t` refuses them.
+
 ## Contents
 
 | Path | Role |
 |---|---|
 | `build.sh` | builds the LIO modules in a Debian 13 arm64 container |
+| `deploy.sh` | copies everything the NAS needs to `/persistent/unas-iscsi/` over SSH |
+| `nas/settings.env.example` | settings of one NAS, to copy to `nas/settings.env` |
+| `nas/create-lun-storage.sh` | creates the `@iscsi` subvolume, once |
+| `nas/install.sh` | installs and starts the systemd units on the NAS |
 | `nas/load-modules.sh` | loads the modules when the NAS boots |
-| `nas/install.sh` | installs the systemd units on the NAS |
 | `nas/nginx-apply.sh` | puts the nginx rules back after each nginx start |
-| `nas/test-nginx-apply.sh` | tests `nginx-apply.sh` against a fake nginx |
-| `nas/units/` | systemd units |
+| `nas/units/` | systemd units; two are templates filled in by `install.sh` |
 | `nas/nginx/` | nginx rules: display of the iSCSI screens and routing to `unas-iscsid` |
 | `nas/ui/lio_apply.py` | applies one change to LIO with `rtslib-fb`, then saves the configuration |
 | `server/` | `unas-iscsid`, in Go |
+| `tests/` | tests of the shell scripts, run in containers |
 | `k8s/test-iscsi.yaml` | test of a static iSCSI volume from Kubernetes |
 | `tools/` | helpers to inspect Go binaries |
-| `docs/` | detailed installation journal |
+| `docs/` | plan and journal of the first installation |
 
-The files copied from the NAS (`from-unas/`) and the build outputs (`out/`) are not versioned.
+The files copied from the NAS (`from-unas/`), the build outputs (`out/`) and `nas/settings.env` are not versioned.
 
-## Usage
+## Requirements
 
-### Kernel modules
+- A UNAS Pro with a btrfs storage pool, and SSH enabled in UniFi OS (Control Plane > Console) with a key installed for `root`.
+- A workstation with Docker able to run `linux/arm64` containers, plus `bash`, `ssh` and `tar`. The build is native on Apple silicon; on x86 it runs emulated and is slow.
+- Internet access from the NAS to the Debian mirrors, for one package.
+- The kernel `5.10.216-alpine-unas`. `build.sh` is written for it (`KVER` and `LOCALVER` at its top). Another kernel has not been tried.
 
-`build.sh` runs in a `debian:trixie` arm64 container. It expects two files from the NAS in `/in`: `kheaders.tar.xz` (a copy of `/sys/kernel/kheaders.tar.xz`) and `config.gz` (a copy of `/proc/config.gz`). It downloads the `linux-5.10.216` sources and writes the modules to `/out`.
+## Installation
 
-The modules only load on the kernel they were built for. After a firmware update that changes the kernel, they must be rebuilt.
+Each step says where it runs. Steps 1 to 5 only read the NAS. Step 6 copies files to it and starts nothing. Steps 7 to 9 install and start.
 
-### On the NAS
+Status of this procedure: the scripts are tested in containers (see [Tests](#tests)), and `deploy.sh` was run from macOS against a container standing in for the NAS. The modules built by step 3 are byte-identical to the ones running on the test NAS. The procedure as a whole has not been run on a factory-fresh NAS: the test NAS was set up by hand, step by step, before these scripts existed.
 
-The files live in `/persistent/unas-iscsi/`:
+**1. Workstation: get the code and name the NAS**
 
-| Path on the NAS | Source |
+```bash
+git clone https://github.com/tommy31/unas-pro-iscsi.git && cd unas-pro-iscsi
+```
+
+```bash
+export NAS=root@192.168.1.106
+```
+
+Replace the address with the one of your NAS. Every later command uses `$NAS`. If your key is not the default one, give it to `ssh` in `~/.ssh/config`.
+
+**2. Workstation: copy the kernel headers and configuration from the NAS**
+
+```bash
+mkdir -p from-unas
+ssh "$NAS" 'cat /sys/kernel/kheaders.tar.xz' > from-unas/kheaders.tar.xz
+ssh "$NAS" 'cat /proc/config.gz' > from-unas/config.gz
+```
+
+Check the kernel release. It must be `5.10.216-alpine-unas`:
+
+```bash
+ssh "$NAS" 'uname -r'
+```
+
+**3. Workstation: build the kernel modules**
+
+```bash
+docker run --rm --platform linux/arm64 -v "$PWD/from-unas:/in:ro" -v "$PWD/out:/out" -v unas-iscsi-work:/work -v "$PWD/build.sh:/build.sh:ro" debian:trixie bash /build.sh
+```
+
+It downloads the `linux-5.10.216` sources from `cdn.kernel.org` into the Docker volume `unas-iscsi-work`, and writes the three modules and their `SHA256SUMS` to `out/modules/5.10.216-alpine-unas/`. The `vermagic` lines it prints must show the kernel release of step 2.
+
+**4. Workstation: build the service**
+
+```bash
+mkdir -p out/ui && docker run --rm -v "$PWD/server:/src:ro" -v "$PWD/out/ui:/out" golang:1 sh -c 'cp -r /src /tmp/s && cd /tmp/s && CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o /out/unas-iscsid .'
+```
+
+**5. Workstation: write the settings**
+
+List the storage pools of the NAS:
+
+```bash
+ssh "$NAS" "findmnt -rn -t btrfs -o TARGET | grep '^/volume/'"
+```
+
+The answer looks like `/volume/bb5f4058-8cae-48e0-86f1-ca6da9550d2e`. The last part is the pool identifier.
+
+```bash
+cp nas/settings.env.example nas/settings.env
+```
+
+Edit `nas/settings.env` and set `POOL_UUID` to the pool identifier.
+
+**6. Workstation: copy the files to the NAS**
+
+```bash
+./deploy.sh "$NAS"
+```
+
+It creates `/persistent/unas-iscsi/` on the NAS and copies the scripts, units, nginx rules, settings, modules and service binary there. It installs and starts nothing. It can be run again at any time, also while the service runs.
+
+**7. NAS: install the LIO command-line package**
+
+```bash
+ssh "$NAS" 'apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends targetcli-fb'
+```
+
+It installs `targetcli-fb` and five Python dependencies from Debian. Never run `apt upgrade` on the NAS: it would replace packages that Ubiquiti provides.
+
+**8. NAS: create the LUN storage, once**
+
+```bash
+ssh "$NAS" 'bash /persistent/unas-iscsi/create-lun-storage.sh'
+```
+
+It creates the subvolume `@iscsi` in the pool and turns copy-on-write off on it. It does not touch the subvolume Drive uses.
+
+**9. NAS: install and start**
+
+```bash
+ssh "$NAS" 'bash /persistent/unas-iscsi/install.sh'
+```
+
+It checks its preconditions before changing anything, writes the units to `/etc/systemd/system/`, enables them, loads the modules, mounts `/mnt/iscsi`, starts `unas-iscsid` and puts the nginx rules in place.
+
+**10. Check**
+
+```bash
+ssh "$NAS" 'systemctl is-active usd unifi-drive unas-iscsi-modules rtslib-fb-targetctl unas-iscsid unas-iscsi-nginx; findmnt -rn -t btrfs -o TARGET'
+```
+
+Expected: six times `active`, then `/volume/<pool identifier>` and `/mnt/iscsi`. If the `/volume/` line is missing, Drive has lost its storage: see [Recovery](#recovery).
+
+Reload UniFi Drive in the browser with a forced refresh. An iSCSI entry appears in its menu. Create a Host Group with at least one initiator IQN, then a LUN attached to it. Port 3260 only opens once the first Host Group exists.
+
+**11. Reboot once**
+
+Reboot the NAS and run the check of step 10 again, Drive volume first. After a boot, the iSCSI menu of Drive can take about a minute and a half to come back.
+
+### Recovery
+
+If the Drive volume is not mounted after a reboot, keep the iSCSI stack from starting and reboot:
+
+```bash
+ssh "$NAS" 'systemctl disable rtslib-fb-targetctl.service unas-iscsid.service unas-iscsi-nginx.service && reboot'
+```
+
+Nothing then mounts the pool a second time, and the screens can no longer change a configuration that was not restored. The LUN images and the saved target configuration stay on disk. This form of the command comes from the recovery done once during the first installation (see the journal); it has not been run again as written.
+
+Do not stop `rtslib-fb-targetctl.service` on a NAS in service: stopping it removes every target from the kernel and cuts the connected hosts.
+
+### After a firmware update
+
+Not tested. What is expected: `/etc` and the installed packages are reset, `/persistent` is kept.
+
+1. Run step 2's `uname -r`. If the kernel release changed, adapt `build.sh`, then redo steps 2, 3 and 6. The old modules refuse to load on another kernel, and iSCSI simply does not start.
+2. Redo step 7 and step 9. `install.sh` brings back the saved target configuration from `/persistent/unas-iscsi/saveconfig.json`.
+
+### What the installation changes on the NAS
+
+| Where | What |
 |---|---|
-| `modules/<kernel version>/` | stripped modules and their `SHA256SUMS` |
-| `load-modules.sh`, `install.sh`, `nginx-apply.sh`, `units/`, `nginx/` | `nas/` |
-| `ui/unas-iscsid` | binary built from `server/` |
-| `ui/lio_apply.py` | `nas/ui/lio_apply.py` |
+| `/persistent/unas-iscsi/` | scripts, units, nginx rules, settings, modules, `ui/unas-iscsid`, `ui/lio_apply.py`; later a copy of the target configuration and `ui/exchanges.jsonl`, the record of every change asked from the screens |
+| storage pool | one more btrfs subvolume, `@iscsi`, which holds the LUN images |
+| `/etc/systemd/system/` | six units (`unas-iscsi-*`, `unas-iscsid.service`, `mnt-iscsi.mount`), one drop-in for `rtslib-fb-targetctl.service`, and the links that enable five units |
+| `/mnt/iscsi` | mount point of `@iscsi` |
+| `/etc/rtslib-fb-target/` | mode `700` instead of `600`, and the target configuration `saveconfig.json` |
+| `/data/unifi-core/config/http/` | two files `shared-runnable-iscsi-*.conf`, written again after each nginx start |
+| packages | `targetcli-fb`, `python3-rtslib-fb`, `python3-configshell-fb`, `python3-pyparsing`, `python3-pyudev`, `python3-six`, and the apt index |
 
-`install.sh` requires the `targetcli-fb` package and a mounted Drive volume. The pool must never be mounted before Ubiquiti's storage daemon (`usd`): it only mounts the Drive volume if the device is mounted nowhere.
+No file provided by Ubiquiti is modified.
 
-`nginx.service` empties its rules directory (`/data/unifi-core/config/http/`) each time it starts. `unas-iscsi-nginx.service` puts the two iSCSI rules back once the Drive rules have been written again, and removes them if `nginx -t` refuses them.
-
-The LUNs are image files in `/mnt/iscsi`, a btrfs subvolume `@iscsi` without copy-on-write.
-
-### Mapping to the Drive screens
+## Mapping to the Drive screens
 
 | Drive screen | LIO |
 |---|---|
@@ -72,7 +205,25 @@ The LUNs are image files in `/mnt/iscsi`, a btrfs subvolume `@iscsi` without cop
 
 Record Size and Compression are ZFS settings: they are ignored.
 
-## Parameters of `unas-iscsid`
+## Parameters
+
+### `nas/settings.env`
+
+| Setting | Role |
+|---|---|
+| `POOL_UUID` | identifier of the storage pool that holds the LUN images: the name of its directory under `/volume`, which is also its btrfs identifier |
+
+The file is read as text and never executed. A value that is not an identifier stops both NAS scripts.
+
+### `deploy.sh`
+
+```bash
+./deploy.sh "$NAS" -i ~/.ssh/unas
+```
+
+The first argument is the SSH destination. Any further argument is passed to `ssh`, here a key file.
+
+### `unas-iscsid`
 
 | Option | Default | Role |
 |---|---|---|
@@ -84,43 +235,62 @@ Record Size and Compression are ZFS settings: they are ignored.
 | `-lun-dir` | `/mnt/iscsi` | directory of the image files |
 | `-helper` | `/persistent/unas-iscsi/ui/lio_apply.py` | script that applies the changes |
 
-The service only receives calls that nginx has authenticated with the UniFi OS session. A change also requires an allowed role and the CSRF token of the session.
+The service only receives calls that nginx has authenticated with the UniFi OS session. A change also requires an allowed role and the CSRF token of the session. The unit installed by `install.sh` allows the role `owner`.
 
-## Examples
+## Tests
 
-Service tests:
+All tests run in disposable containers, from the root of the repository.
+
+Service:
 
 ```bash
 docker run --rm -v "$PWD/server:/src:ro" golang:1 sh -c 'cp -r /src /tmp/s && cd /tmp/s && go vet ./... && go test -cover ./...'
 ```
 
-LIO script tests:
+LIO script:
 
 ```bash
 docker run --rm -v "$PWD/nas/ui:/ui:ro" debian:trixie bash -c 'apt-get update -qq && apt-get install -y -qq --no-install-recommends python3 >/dev/null && cd /tmp && cp /ui/*.py . && python3 -m unittest -q test_lio_apply'
 ```
 
-`nginx-apply.sh` tests:
+`install.sh`, against fake system commands:
 
 ```bash
-docker run --rm -v "$PWD/nas:/nas:ro" debian:trixie bash /nas/test-nginx-apply.sh
+docker run --rm -v "$PWD:/repo:ro" debian:trixie bash /repo/tests/test-install.sh
 ```
 
-Building the arm64 binary:
+`deploy.sh`, against a fake `ssh`:
 
 ```bash
-mkdir -p out/ui && docker run --rm -v "$PWD/server:/src:ro" -v "$PWD/out/ui:/out" golang:1 sh -c 'cp -r /src /tmp/s && cd /tmp/s && CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o /out/unas-iscsid .'
+docker run --rm -v "$PWD:/repo:ro" debian:trixie bash /repo/tests/test-deploy.sh
+```
+
+`nginx-apply.sh`, against a fake nginx:
+
+```bash
+docker run --rm -v "$PWD:/repo:ro" debian:trixie bash /repo/tests/test-nginx-apply.sh
+```
+
+`create-lun-storage.sh`, against a real btrfs pool on a loop device. It needs a privileged container:
+
+```bash
+docker run --rm --privileged -v "$PWD:/repo:ro" debian:trixie bash /repo/tests/test-create-lun-storage.sh
 ```
 
 ## Known limits
 
-- No CHAP: hosts are filtered by their IQN only.
+- The installation procedure has not been run from start to finish on a factory-fresh NAS.
+- One device, one firmware, one Drive version. The rule that shows the iSCSI screens looks for the exact text Drive 4.6.4 answers; another Drive version may answer differently, and the menu would then not appear.
+- A single btrfs pool. ZFS pools are not concerned: Drive handles iSCSI itself there.
+- No CHAP: hosts are filtered by their IQN only, and the portal listens on every network interface.
 - The name, size, provisioning type and Sync of a LUN are fixed when it is created.
 - Deleting a LUN erases its image file, with no recycle bin.
 - A thin LUN can fill the volume shared with Drive.
+- Drive does not know the `@iscsi` subvolume. Pool operations in Drive (eject, RAID change) with iSCSI running have not been tried.
 - The UNAS Pro kernel has neither seccomp nor cgroup BPF filtering: the service holds `CAP_SYS_ADMIN` and must be considered a root service.
-- A firmware update resets `/etc`: `install.sh` must be run again, and the modules rebuilt if the kernel changed. This case has not been tested.
+- Throughput has only been measured over Wi-Fi with a userspace initiator.
+- A Talos Kubernetes node cannot use the native iSCSI volume of `k8s/test-iscsi.yaml`: its kubelet has no `iscsiadm`.
 
 ## Documentation
 
-- [docs/plan-iscsi-targetcli.md](docs/plan-iscsi-targetcli.md): installation plan and journal, phase by phase.
+- [docs/plan-iscsi-targetcli.md](docs/plan-iscsi-targetcli.md): plan and journal of the first installation, phase by phase.
