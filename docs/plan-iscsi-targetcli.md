@@ -1,6 +1,8 @@
 # Plan: iSCSI on a UNAS Pro with LIO and targetcli-fb (btrfs)
 
-Status on 2026-12-24: phases 1 and 2 executed on the UNAS, phases 3 to 7 not executed and not tested. Each phase that changes the NAS requires explicit approval before it runs.
+This document is the plan written before the work and the journal kept during it. It is history: to install, follow the [README](../README.md), which describes the current scripts.
+
+Status on 2026-12-24: phases 1 to 6 executed on the UNAS and validated by reboots. Phase 7 (firmware update) not executed and not tested. Beyond the original plan, the iSCSI screens of UniFi Drive now drive LIO (see the last journal entries). The sections below the journal are the original plan; where the work departed from it, a note says so.
 
 Execution journal:
 - Phase 1: first attempt partly failed. The Ubiquiti kernel uses ftrace CALL_OPS (`CONFIG_DYNAMIC_FTRACE_WITH_CALL_OPS=y`, `CONFIG_FUNCTION_ALIGNMENT=8`); modules built with the standard options caused `Misaligned patch-site` and ftrace was disabled until the next reboot. Fixed in `build.sh` (`-fpatchable-function-entry=4,2`, `-fmin-function-alignment=8`). Second attempt after a reboot: 3 modules loaded without any warning.
@@ -12,12 +14,22 @@ Execution journal:
 - Phase 6, fix written on the Mac (`nas/units/mnt-iscsi.mount`, `nas/install.sh`), installed on the running UNAS: Drive volume still mounted, iSCSI restarted. Validated by a reboot at 12:01: `usd` mounts the Drive volume at 48.4 s, `mnt-iscsi.mount` follows at 48.8 s, modules loaded at 54.6 s, target restored at 56.1 s, DHCP address at 76.7 s. Drive, SMB, NFS active, 0 failed unit; 100 MiB written then read back from the Mac with identical SHA-256; unknown IQN refused. Finding over 3 boots: `usd` only reports itself ready (`Started usd.service`) about 0.3 s after mounting the Drive volume, and `local-fs.target` follows. The `@iscsi` mount is therefore ordered `After=usd.service local-fs.target`, refuses to start if the Drive volume is not mounted (`AssertPathIsMountPoint`), and is no longer started by the boot itself: only `rtslib-fb-targetctl.service` pulls it in. At shutdown, the observed order is correct: target stopped, `/mnt/iscsi` unmounted, then `usd` unmounts its volume.
 - Phase 5, Kubernetes: `k8s/test-iscsi.yaml` applied on `cluster-1` (Talos v1.14.8). Failure: `MountVolume.WaitForAttach failed ... executable file not found in $PATH`. The Talos kubelet has no `iscsiadm`, so the native iSCSI volume does not work there; a CSI driver with its own node plugin is required.
 - Phase 5, userspace initiator (`libiscsi`, `qemu-img`, container on the Mac over Wi-Fi): discovery, login, INQUIRY and capacity correct; unauthorized IQN refused (`Authorization failure(514)`); 200 MiB written then read back, identical SHA-256. Indicative throughput only: write 7.6 MiB/s, read 26.6 MiB/s, 2000 synchronous 4 KiB writes in 130 s (about 15 per second). Not tested: NAS reboot with an initiator connected, network outage, sustained load, wired kernel initiator.
+- Drive interface, display: the Drive web interface already contains iSCSI screens and hides them when its server answers that the system does not support them. An nginx rule (`nas/nginx/shared-runnable-iscsi-flag.conf`) rewrites that one value in the answer of `/proxy/drive/api/v1/systems/info`; the iSCSI menu appears. No Ubiquiti file is changed. Drive's own server still refuses every iSCSI call on btrfs (`403`, `iSCSI functionality is not supported on this system`).
+- Drive interface, server: a second nginx rule routes `/proxy/drive/api/v2/iscsi/` to our service `unas-iscsid` (`server/`, Go, loopback only). Its exchange format was learnt by recording what the screens send, first with a version that only recorded, then one that only listed. Mapping: a Host Group is a LIO target, an initiator is an ACL, a LUN is an image file in `/mnt/iscsi`. Changes go through `nas/ui/lio_apply.py` (`rtslib-fb`), which saves the configuration after each one.
+- Drive interface, findings while enabling changes: `/etc/rtslib-fb-target` is created with mode `600`, which lets nobody enter it without a capability; changed to `700`. The kernel only lets `CAP_SYS_ADMIN` read the CHAP attributes of an ACL, which `rtslib` reads on every save; the service therefore keeps that single capability. The kernel has neither seccomp nor cgroup BPF, so the system call and network filters of systemd are not enforced: the service must be considered a root service. A design defect was found before any use and fixed: a failed save could have erased the image of a LUN still exported.
+- Drive interface, validated from the screens on the UNAS: creating a Host Group and a LUN, adding an initiator and attaching a LUN to an existing Host Group, renaming, deleting a LUN (its image file is erased). After each change the saved configuration and its copy in `/persistent` were identical, and a userspace initiator on the Mac confirmed the result (allowed IQN served, other IQN refused).
+- Boot persistence of the interface: `nginx.service` empties `/data/unifi-core/config/http/` at each start and unifi-core writes its own rules again some seconds later. `unas-iscsi-nginx.service` waits for them, puts our two rules back, checks with `nginx -t` and reloads; if the check fails it moves our rules away and does not reload. Validated by a reboot at about 13:43: Drive volume mounted by `usd` at 47.7 s, `/mnt/iscsi` at 48.3 s, modules at 54.0 s, targets restored at 55.6 s, `unas-iscsid` at 55.7 s, nginx rules back and reload at 86.1 s. Drive, SMB, NFS active, 0 failed unit.
+- CHAP: absent from the Drive 4.6.4 interface, from its server and from its `configfs.sh`. It cannot be set from the screens. Not configured.
+- Cleanup on the UNAS: test directory of phase 1, intermediate builds of the service and the apt index removed. An `apt-get update` is needed before any package is installed again.
+- Reproducible installation: the pool identifier, until then written in three files, moved to `nas/settings.env`; `deploy.sh` copies the files, `nas/create-lun-storage.sh` does phase 3, `nas/install.sh` does phase 6 and the interface. The scripts are tested in containers (`tests/`). The modules rebuilt with the README command are byte-identical to the ones running on the UNAS. Not done: running these scripts on the UNAS itself, which still holds the files installed by hand, and a complete installation on a factory-fresh NAS.
 
 ## 1. Goal
 
 Expose iSCSI LUNs from the UNAS Pro, outside UniFi Drive, while SMB and NFS stay managed by Drive.
 
 Out of scope: making iSCSI appear in the Drive interface. Drive 4.6.4 requires ZFS (`checkSupport`) and can only create LUNs through `zfsDriveManager`.
+
+Note, after the work: this limit was lifted another way. Drive's server is left as it is, and its screens are served by our own service (see the journal).
 
 ## 2. Observed state (read-only)
 
@@ -164,6 +176,8 @@ Copy of `saveconfig.json` to `/persistent/unas-iscsi/` on each `saveconfig`.
 
 ### Phase 7: procedure after a firmware update
 
+Note, after the work: not executed. No `reinstall.sh` was written and the `.deb` files are not kept on the NAS; the README section "After a firmware update" gives the current procedure, with `install.sh`.
+
 1. `uname -r` on the NAS.
 2. Kernel unchanged: run `/persistent/unas-iscsi/reinstall.sh` (reinstalls the `.deb` files and the units, restores the configuration).
 3. Kernel changed: the modules refuse to load (intended). Copy `kheaders.tar.xz` and `config.gz` again, adapt `KVER` in `build.sh`, rebuild, redo phase 1.
@@ -172,6 +186,8 @@ Copy of `saveconfig.json` to `/persistent/unas-iscsi/` on each `saveconfig`.
 Disable automatic firmware updates as long as iSCSI is in service.
 
 ## 6. Full rollback
+
+Note, after the work: never executed. Since this plan was written, `mnt-iscsi.mount` is no longer enabled (it is pulled in by `rtslib-fb-targetctl.service`), and four units were added: `unas-iscsid.service`, `unas-iscsi-nginx.service`, `unas-iscsi-backup.path` and `unas-iscsi-backup.service`. A rollback must also disable these and move the two `shared-runnable-iscsi-*.conf` files out of `/data/unifi-core/config/http/` before nginx is reloaded. The README lists everything the installation changes.
 
 ```bash
 systemctl disable --now rtslib-fb-targetctl.service unas-iscsi-modules.service mnt-iscsi.mount
@@ -200,6 +216,8 @@ Then removal of the units, of `/persistent/unas-iscsi/` and of the `@iscsi` subv
 - Limit: the NFS backups and the LUNs are on the same pair of RAID1 disks. A backup of a VM whose disk is on a LUN of the same NAS does not protect against the loss of the NAS.
 
 ## 9. Small management interface (option)
+
+Note, after the work: not built this way. The interface is Drive's own iSCSI screens, served by `unas-iscsid` behind the nginx and the session of UniFi OS (see the journal). No separate page, port or account exists.
 
 Feasible, next to Drive.
 
