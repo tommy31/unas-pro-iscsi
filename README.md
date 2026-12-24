@@ -55,13 +55,13 @@ Everything below was observed on one UNAS Pro with one btrfs pool.
 | UniFi OS | UniFi Drive | Kernel | State |
 |---|---|---|---|
 | 6.0.20 | 4.6.4 | `5.10.216-alpine-unas` | Installed and used: Host Groups and LUNs created, edited and deleted from the Drive screens; several reboots |
-| 6.0.20 | 4.7.13 | `5.10.216-alpine-unas` | Reached by updating Drive in place: iSCSI screens displayed, existing LUN served; no change made from the screens yet, no reboot yet |
+| 6.0.20 | 4.7.13 | `5.10.216-alpine-unas` | Reached by updating Drive in place: iSCSI screens displayed, existing LUN served, a LUN and a Host Group created then deleted from the screens; no reboot yet |
 
 ### Updates applied with the integration installed
 
 | Update | Date | Change needed | Checked after the update |
 |---|---|---|---|
-| UniFi Drive 4.6.4 to 4.7.13 | 2026-12-24 | none | Drive volume mounted; Drive, SMB and NFS active; no failed unit; both nginx rules still loaded; targets, LUN and saved configuration unchanged; 100 MiB written on a LUN before the update read back identical after it; an unknown initiator still refused; Drive's own iSCSI setup still skipped at its start; the iSCSI menu, the Host Group and the LUN displayed by the 4.7.13 screens. Not checked yet: a change made from the 4.7.13 screens. |
+| UniFi Drive 4.6.4 to 4.7.13 | 2026-12-24 | none | Drive volume mounted; Drive, SMB and NFS active; no failed unit; both nginx rules still loaded; targets, LUN and saved configuration unchanged; 100 MiB written on a LUN before the update read back identical after it; an unknown initiator still refused; Drive's own iSCSI setup still skipped at its start; the iSCSI menu, the Host Group and the LUN displayed by the 4.7.13 screens; a LUN and a Host Group created then deleted from those screens. Not checked yet: a change to an existing Host Group from the 4.7.13 screens, a reboot. |
 
 ### What an update can break
 
