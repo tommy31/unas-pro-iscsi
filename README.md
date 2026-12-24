@@ -119,7 +119,7 @@ mkdir -p out/ui && docker run --rm -v "$PWD/server:/src:ro" -v "$PWD/out/ui:/out
 - Supprimer un LUN efface son fichier image, sans corbeille.
 - Un LUN thin peut remplir le volume partagé avec Drive.
 - Le noyau du UNAS Pro n'a ni seccomp ni filtrage BPF par cgroup : le service a `CAP_SYS_ADMIN` et doit être considéré comme un service root.
-- Le démarrage automatique de `unas-iscsid` et la remise en place des règles nginx n'ont pas encore été validés par un redémarrage du NAS.
+- Une mise à jour du firmware remet `/etc` à zéro : il faut relancer `install.sh`, et recompiler les modules si le noyau a changé. Ce cas n'a pas été testé.
 
 ## Documentation
 
