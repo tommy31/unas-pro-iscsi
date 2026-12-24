@@ -1,0 +1,9 @@
+[Unit]
+Description=Watch the saved iSCSI target configuration for changes
+
+[Path]
+PathChanged=/etc/rtslib-fb-target/saveconfig.json
+Unit=unas-iscsi-backup.service
+
+[Install]
+WantedBy=multi-user.target

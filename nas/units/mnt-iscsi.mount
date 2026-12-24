@@ -1,0 +1,18 @@
+[Unit]
+Description=iSCSI LUN storage (btrfs subvolume @iscsi of the UNAS pool)
+# Ubiquiti's storage daemon (usd) mounts the Drive volume only if the pool device is mounted nowhere.
+# This unit must therefore never run before usd has finished its own mount: it is ordered after usd,
+# refuses to start while the Drive volume is absent, and is never started by the boot itself
+# (no [Install] section; only rtslib-fb-targetctl.service pulls it in).
+DefaultDependencies=no
+After=usd.service local-fs.target
+AssertPathIsMountPoint=/volume/bb5f4058-8cae-48e0-86f1-ca6da9550d2e
+Conflicts=umount.target
+Before=umount.target
+
+[Mount]
+What=/dev/disk/by-uuid/bb5f4058-8cae-48e0-86f1-ca6da9550d2e
+Where=/mnt/iscsi
+Type=btrfs
+Options=subvol=/@iscsi,noatime
+TimeoutSec=120
