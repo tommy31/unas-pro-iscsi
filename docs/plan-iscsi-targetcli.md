@@ -187,7 +187,7 @@ Disable automatic firmware updates as long as iSCSI is in service.
 
 ## 6. Full rollback
 
-Note, after the work: never executed. Since this plan was written, `mnt-iscsi.mount` is no longer enabled (it is pulled in by `rtslib-fb-targetctl.service`), and four units were added: `unas-iscsid.service`, `unas-iscsi-nginx.service`, `unas-iscsi-backup.path` and `unas-iscsi-backup.service`. A rollback must also disable these and move the two `shared-runnable-iscsi-*.conf` files out of `/data/unifi-core/config/http/` before nginx is reloaded. The README lists everything the installation changes.
+Note, after the work: never executed. `nas/uninstall.sh` now does this rollback, with checks first; it is tested in a container and has not been run on the UNAS. Since this plan was written, `mnt-iscsi.mount` is no longer enabled (it is pulled in by `rtslib-fb-targetctl.service`), and four units were added: `unas-iscsid.service`, `unas-iscsi-nginx.service`, `unas-iscsi-backup.path` and `unas-iscsi-backup.service`. A rollback must also disable these and move the two `shared-runnable-iscsi-*.conf` files out of `/data/unifi-core/config/http/` before nginx is reloaded. The README lists everything the installation changes.
 
 ```bash
 systemctl disable --now rtslib-fb-targetctl.service unas-iscsi-modules.service mnt-iscsi.mount

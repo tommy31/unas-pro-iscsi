@@ -32,6 +32,7 @@ UniFi Drive ships iSCSI screens, but its server refuses them on a btrfs pool and
 | `nas/settings.env.example` | settings of one NAS, to copy to `nas/settings.env` |
 | `nas/create-lun-storage.sh` | creates the `@iscsi` subvolume, once |
 | `nas/install.sh` | installs and starts the systemd units on the NAS |
+| `nas/uninstall.sh` | removes the integration from the NAS |
 | `nas/load-modules.sh` | loads the modules when the NAS boots |
 | `nas/nginx-apply.sh` | puts the nginx rules back after each nginx start |
 | `nas/units/` | systemd units; two are templates filled in by `install.sh` |
@@ -172,6 +173,32 @@ Nothing then mounts the pool a second time, and the screens can no longer change
 
 Do not stop `rtslib-fb-targetctl.service` on a NAS in service: stopping it removes every target from the kernel and cuts the connected hosts.
 
+### Uninstall
+
+Disconnect every iSCSI host first. Then choose what happens to the LUN images:
+
+```bash
+ssh "$NAS" 'bash /persistent/unas-iscsi/uninstall.sh --keep-luns'
+```
+
+```bash
+ssh "$NAS" 'bash /persistent/unas-iscsi/uninstall.sh --delete-luns'
+```
+
+`--keep-luns` leaves the subvolume `@iscsi` and its image files in the pool. `--delete-luns` deletes the subvolume: every LUN image is lost, with no way back.
+
+In both cases the script first checks that no host is connected and that removing the packages removes nothing else, and changes nothing if a check fails. It then removes, in this order: the nginx rules (the iSCSI menu of Drive disappears at the next page load), the API service, the targets, the mount of `/mnt/iscsi`, the kernel modules, the units, the six packages, `/etc/rtslib-fb-target/` and `/persistent/unas-iscsi/`, itself included. It can be run again after a failure. No reboot is needed, unless a module refuses to unload: the script then says so.
+
+It does not touch Drive, SMB, NFS, the SSH access to the NAS or the apt index.
+
+On a NAS where the files were never copied with `deploy.sh`, the script can be sent over SSH instead. This form only supports `--keep-luns`, because deleting the LUNs needs `settings.env` on the NAS:
+
+```bash
+ssh "$NAS" 'bash -s -- --keep-luns' < nas/uninstall.sh
+```
+
+The script is tested in a container against a real btrfs pool and fake system commands. It has never been run on a NAS.
+
 ### After a firmware update
 
 Not tested. What is expected: `/etc` and the installed packages are reset, `/persistent` is kept.
@@ -275,6 +302,12 @@ docker run --rm -v "$PWD:/repo:ro" debian:trixie bash /repo/tests/test-nginx-app
 
 ```bash
 docker run --rm --privileged -v "$PWD:/repo:ro" debian:trixie bash /repo/tests/test-create-lun-storage.sh
+```
+
+`uninstall.sh`, against the same kind of pool and fake system commands:
+
+```bash
+docker run --rm --privileged -v "$PWD:/repo:ro" debian:trixie bash /repo/tests/test-uninstall.sh
 ```
 
 ## Known limits
