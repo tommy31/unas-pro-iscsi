@@ -12,7 +12,7 @@ UNITDIR=/etc/systemd/system
 DROPIN_DIR=$UNITDIR/rtslib-fb-targetctl.service.d
 SAVECONFIG=/etc/rtslib-fb-target/saveconfig.json
 UNITS="unas-iscsi-modules.service mnt-iscsi.mount unas-iscsi-backup.path unas-iscsi-backup.service unas-iscsid.service unas-iscsi-nginx.service"
-NGINX_RULES="shared-runnable-iscsi-flag.conf shared-runnable-iscsi-api.conf"
+NGINX_RULES="shared-runnable-iscsi-flag.conf shared-runnable-iscsi-api.conf shared-runnable-iscsi-ext.conf"
 # Started, never restarted: stopping rtslib-fb-targetctl.service clears every target from LIO.
 # mnt-iscsi.mount is deliberately absent: it must only start through rtslib-fb-targetctl.service,
 # after Ubiquiti's storage daemon has mounted the Drive volume.

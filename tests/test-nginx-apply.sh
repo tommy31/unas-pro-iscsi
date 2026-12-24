@@ -20,11 +20,11 @@ check() {
     fi
 }
 
-# Tell whether both iSCSI rules are in the given directory.
-rules_in() { [ -e "$1/shared-runnable-iscsi-flag.conf" ] && [ -e "$1/shared-runnable-iscsi-api.conf" ]; }
+# Tell whether the three iSCSI rules are in the given directory.
+rules_in() { [ -e "$1/shared-runnable-iscsi-flag.conf" ] && [ -e "$1/shared-runnable-iscsi-api.conf" ] && [ -e "$1/shared-runnable-iscsi-ext.conf" ]; }
 
-# Tell whether neither iSCSI rule is in the given directory.
-no_rules_in() { [ ! -e "$1/shared-runnable-iscsi-flag.conf" ] && [ ! -e "$1/shared-runnable-iscsi-api.conf" ]; }
+# Tell whether no iSCSI rule is in the given directory.
+no_rules_in() { [ -z "$(find "$1" -name 'shared-runnable-iscsi-*.conf')" ]; }
 
 # Tell whether the fake nginx was asked to reload.
 reloaded() { grep -qx -- "-s reload" "$CALLS" 2>/dev/null; }
