@@ -194,6 +194,8 @@ main() {
         *) fail "unknown argument '$1'; usage: uninstall.sh --keep-luns | --delete-luns" ;;
     esac
     [ "$(id -u)" -eq 0 ] || fail "must run as root"
+    # The optional S3 server keeps its scripts, its certificate and its key pairs in the directory removed below.
+    [ ! -e "$UNITDIR/unas-s3.service" ] || fail "the S3 server is still installed; run: bash $BASE/s3-uninstall.sh, then run again"
     check_no_host_connected
     check_packages
     if [ "$MODE" = --delete-luns ]; then

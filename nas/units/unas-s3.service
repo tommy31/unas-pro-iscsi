@@ -1,0 +1,54 @@
+# Optional S3 server: serves one UniFi Drive shared drive over S3 and HTTPS with the rclone Ubiquiti ships.
+# Each top-level folder of the shared drive is a bucket, each object a plain file next to the ones of Drive and SMB.
+# It mounts nothing, and never starts before Ubiquiti's storage daemon has mounted the Drive volume.
+# Template: s3-install.sh replaces @POOL_UUID@, @S3_SHARE@ and @S3_PORT@ with the values of settings.env.
+[Unit]
+Description=UNAS S3 server on the Drive shared drive @S3_SHARE@
+After=usd.service unifi-drive.service network.target
+AssertPathIsMountPoint=/volume/@POOL_UUID@
+AssertPathIsDirectory=/volume/@POOL_UUID@/.srv/.unifi-drive/@S3_SHARE@/.data
+
+[Service]
+Type=simple
+# The user Drive runs as. With this mask the objects are created like the files of SMB: 0660, folders 0770.
+User=unifi-drive
+Group=unifi-drive
+UMask=0007
+# Key pairs of the clients, in RCLONE_AUTH_KEY: a root-only file read by systemd, never a command-line argument.
+EnvironmentFile=/persistent/unas-iscsi/s3/auth.env
+# /persistent/unas-iscsi is reserved to root: systemd hands the certificate and its key to the service user.
+LoadCredential=tls.crt:/persistent/unas-iscsi/s3/tls.crt
+LoadCredential=tls.key:/persistent/unas-iscsi/s3/tls.key
+# Without a key pair rclone serves everyone: refuse to start instead.
+ExecStartPre=/bin/sh -c 'test -n "$$RCLONE_AUTH_KEY"'
+# --config /notfound: no rclone configuration file is read nor written, the one of Drive included.
+# --etag-hash= : no ETag in listings. With the default one, the first listing reads every listed object entirely.
+# --no-checksum, --buffer-size 0: a download reads the file once, without a 16 MiB read-ahead per request.
+# --dir-cache-time 5s: a file written by Drive or over SMB becomes an object within five seconds.
+ExecStart=/usr/sbin/rclone serve s3 --config /notfound --addr :@S3_PORT@ --cert %d/tls.crt --key %d/tls.key --min-tls-version tls1.2 --vfs-cache-mode off --etag-hash= --no-checksum --buffer-size 0 --dir-cache-time 5s /volume/@POOL_UUID@/.srv/.unifi-drive/@S3_SHARE@/.data
+Restart=on-failure
+RestartSec=5
+# rclone ends with status 143 when systemd stops it: a normal stop, not a failure.
+SuccessExitStatus=143
+SyslogIdentifier=unas-s3
+
+# The UNAS kernel has neither seccomp nor cgroup BPF: system call and network filters would be ignored,
+# so none is declared. What follows relies on the user, on capabilities and on mount namespaces only.
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ReadWritePaths=/volume/@POOL_UUID@/.srv/.unifi-drive/@S3_SHARE@/.data
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+# rclone holds every part of a multipart upload in memory, then a second copy to assemble them: an object sent
+# in parts needs about 2.2 times its size. Past the limit the server is stopped and restarted, without swapping.
+MemoryMax=2G
+MemorySwapMax=0
+TasksMax=512
+
+[Install]
+WantedBy=multi-user.target
