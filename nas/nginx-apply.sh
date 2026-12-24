@@ -8,7 +8,7 @@ BASE=/persistent/unas-iscsi
 SRC=$BASE/nginx
 DEST=/data/unifi-core/config/http
 REJECTED=$BASE/rejected
-RULES="shared-runnable-iscsi-flag.conf shared-runnable-iscsi-api.conf"
+RULES="shared-runnable-iscsi-flag.conf shared-runnable-iscsi-api.conf shared-runnable-iscsi-ext.conf"
 # Our rules proxy to the Drive upstream: they are only valid once unifi-core has written these.
 NEEDED="shared-runnable-drive.conf upstream-drive_api_backend.conf"
 WAIT_SECONDS=300
