@@ -1,0 +1,364 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log"
+	"net/http"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strings"
+	"syscall"
+	"time"
+)
+
+const (
+	snapshotsRoute = apiPrefix + "ext/luns/{id}/snapshots"
+	snapshotRoute  = snapshotsRoute + "/{snap}"
+	restoreRoute   = snapshotRoute + "/restore"
+	// snapshotDir sits in the LUN directory, so that a snapshot shares the
+	// extents of its LUN and inherits the no-copy-on-write attribute.
+	snapshotDir    = ".snapshots"
+	snapshotLayout = "20060102T150405Z"
+	// snapshotTimeout bounds the answer to one snapshot call: a clone is
+	// quick, but it first waits for the pending writes of a busy LUN to reach
+	// the disk. It stays under the 60 seconds nginx waits for an answer.
+	snapshotTimeout = 55 * time.Second
+	ficlone         = 0x40049409 // FICLONE on Linux
+)
+
+var snapshotIDPattern = regexp.MustCompile(`^[0-9]{8}T[0-9]{6}Z(` + scheduledSuffix + `)?$`)
+
+// snapshotJSON is one point-in-time copy of a LUN image. Scheduled tells
+// whether a schedule took it, and may therefore delete it.
+type snapshotJSON struct {
+	ID        string    `json:"id"`
+	CreatedAt time.Time `json:"createdAt"`
+	SizeBytes int64     `json:"sizeBytes"`
+	Scheduled bool      `json:"scheduled"`
+}
+
+// snapshotImage is the image file of one snapshot.
+type snapshotImage struct {
+	File      string
+	SizeBytes int64
+	UsedBytes int64
+}
+
+// restoreRequest is the body of POST /ext/luns/{id}/snapshots/{snap}/restore.
+type restoreRequest struct {
+	Name         string   `json:"name"`
+	HostGroupIDs []string `json:"hostGroupIds"`
+}
+
+// reflinkCopy creates dst as a copy of src that shares its data on disk: it
+// takes no space and no time, whatever the size. Both files must be on the
+// same btrfs volume. The pending writes of src are on disk before it returns.
+func reflinkCopy(src, dst string) error {
+	in, err := os.Open(src)
+	if err != nil {
+		return fmt.Errorf("open %s: %w", src, err)
+	}
+	defer in.Close()
+	out, err := os.OpenFile(dst, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		return fmt.Errorf("create %s: %w", dst, err)
+	}
+	defer out.Close()
+	if _, _, errno := syscall.Syscall(syscall.SYS_IOCTL, out.Fd(), ficlone, in.Fd()); errno != 0 {
+		err = fmt.Errorf("clone %s to %s: %w", src, dst, errno)
+	} else {
+		err = out.Sync()
+	}
+	if err != nil {
+		if removeErr := os.Remove(dst); removeErr != nil {
+			log.Printf("ERROR incomplete copy %s left behind: %v", dst, removeErr)
+		}
+	}
+	return err
+}
+
+// snapshotsOf returns the directory that holds the snapshots of a LUN.
+func snapshotsOf(b backstore) string {
+	return filepath.Join(filepath.Dir(b.File), snapshotDir, b.Name)
+}
+
+// listSnapshots returns the snapshots of a LUN, oldest first. A LUN that was
+// never snapshotted has no directory and no snapshot.
+func listSnapshots(b backstore) ([]snapshotJSON, error) {
+	entries, err := os.ReadDir(snapshotsOf(b))
+	if errors.Is(err, os.ErrNotExist) {
+		return []snapshotJSON{}, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("list snapshots of %s: %w", b.Name, err)
+	}
+	list := []snapshotJSON{}
+	for _, e := range entries {
+		id, isImage := strings.CutSuffix(e.Name(), ".img")
+		stamp, scheduled := strings.CutSuffix(id, scheduledSuffix)
+		created, err := time.Parse(snapshotLayout, stamp)
+		if !isImage || err != nil {
+			continue // not one of ours: never listed, never deleted
+		}
+		info, err := e.Info()
+		if err != nil {
+			return nil, fmt.Errorf("snapshot %s of %s: %w", id, b.Name, err)
+		}
+		list = append(list, snapshotJSON{ID: id, CreatedAt: created, SizeBytes: info.Size(), Scheduled: scheduled})
+	}
+	sort.Slice(list, func(i, j int) bool { return list[i].ID < list[j].ID })
+	return list, nil
+}
+
+// getSnapshots answers GET /ext/luns/{id}/snapshots.
+func (a api) getSnapshots(w http.ResponseWriter, req *http.Request) {
+	stores, err := a.lio.backstores()
+	if err != nil {
+		internalError(w, "read backstores", err)
+		return
+	}
+	for _, b := range stores {
+		if b.Serial != req.PathValue("id") {
+			continue
+		}
+		list, err := listSnapshots(b)
+		if err != nil {
+			internalError(w, "list snapshots", err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string][]snapshotJSON{"snapshots": list})
+		return
+	}
+	writeError(w, http.StatusNotFound, "ErrNotFound", "no LUN with this identifier")
+}
+
+// slow gives a snapshot call the time it may need, beyond the write timeout
+// of the server.
+func slow(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, req *http.Request) {
+		if err := http.NewResponseController(w).SetWriteDeadline(time.Now().Add(snapshotTimeout)); err != nil {
+			internalError(w, "extend the answer deadline", err)
+			return
+		}
+		next(w, req)
+	}
+}
+
+// onSnapshot serves a change that concerns one snapshot, named in the path.
+func (wr *writer) onSnapshot(do func(snap string) change) http.HandlerFunc {
+	return slow(func(w http.ResponseWriter, req *http.Request) {
+		wr.handle(do(req.PathValue("snap")))(w, req)
+	})
+}
+
+// snapshotRoutes registers the snapshot changes and the snapshot schedules.
+func (wr *writer) snapshotRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("POST "+snapshotsRoute, slow(wr.handle(wr.createSnapshot)))
+	mux.HandleFunc("DELETE "+snapshotsRoute, slow(wr.handle(wr.deleteSnapshots)))
+	mux.HandleFunc("DELETE "+snapshotRoute, wr.onSnapshot(wr.deleteSnapshot))
+	mux.HandleFunc("POST "+restoreRoute, wr.onSnapshot(wr.restoreSnapshot))
+	mux.HandleFunc("GET "+scheduleRoute, wr.getSchedule)
+	mux.HandleFunc("PATCH "+scheduleRoute, wr.handle(wr.setSchedule))
+}
+
+// lunInDir returns the LUN with the given identifier. Snapshots are only
+// taken of images kept in the LUN directory: elsewhere, the copy could land on
+// another volume, or outside what this service may write.
+func (wr *writer) lunInDir(id string) (backstore, error) {
+	stores, err := wr.read.lio.backstores()
+	if err != nil {
+		return backstore{}, err
+	}
+	for _, b := range stores {
+		if b.Serial != id {
+			continue
+		}
+		if filepath.Dir(b.File) != filepath.Clean(wr.lunDir) {
+			return backstore{}, conflict("the image of %q is outside %s: it cannot be snapshotted", b.Name, wr.lunDir)
+		}
+		return b, nil
+	}
+	return backstore{}, notFound("LUN")
+}
+
+// checkRoom refuses a copy that shares its data with an image when the volume
+// could not hold a full rewrite of that data. Every write to shared data takes
+// new space, and a LUN that runs out of space fails its host. The check holds
+// when it is made: it reserves nothing.
+func (wr *writer) checkRoom(name string, used int64) error {
+	free, err := wr.free(wr.lunDir)
+	if err != nil {
+		return err
+	}
+	if free < used {
+		return conflict("not enough free space to keep a copy of %q: it holds %d bytes, %d are free", name, used, free)
+	}
+	return nil
+}
+
+// createSnapshot answers POST /ext/luns/{id}/snapshots.
+func (wr *writer) createSnapshot(_ context.Context, id string, _ json.RawMessage) (any, error) {
+	b, err := wr.lunInDir(id)
+	if err != nil {
+		return nil, err
+	}
+	taken, err := wr.snapshot(b, false)
+	if err != nil {
+		return nil, err
+	}
+	return taken, nil
+}
+
+// snapshot copies the image of a LUN as it is now, by hand or for a schedule.
+// The copy is what a host would find after a power cut at that instant: file
+// systems recover from it, an application that keeps data in memory may not.
+func (wr *writer) snapshot(b backstore, scheduled bool) (snapshotJSON, error) {
+	if err := wr.checkRoom(b.Name, b.UsedBytes); err != nil {
+		return snapshotJSON{}, err
+	}
+	dir := snapshotsOf(b)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return snapshotJSON{}, fmt.Errorf("snapshot directory of %s: %w", b.Name, err)
+	}
+	created := wr.audit.now().UTC().Truncate(time.Second)
+	id := created.Format(snapshotLayout)
+	if scheduled {
+		id += scheduledSuffix
+	}
+	err := wr.clone(b.File, filepath.Join(dir, id+".img"))
+	if errors.Is(err, os.ErrExist) {
+		return snapshotJSON{}, conflict("a snapshot of %q was already taken this second", b.Name)
+	}
+	if err != nil {
+		return snapshotJSON{}, err
+	}
+	return snapshotJSON{ID: id, CreatedAt: created, SizeBytes: b.SizeBytes, Scheduled: scheduled}, nil
+}
+
+// snapshotFile returns the image of one snapshot of a LUN, which must exist.
+func snapshotFile(b backstore, snap string) (snapshotImage, error) {
+	if !snapshotIDPattern.MatchString(snap) {
+		return snapshotImage{}, badRequest("snapshot identifier must look like 20261224T143501Z")
+	}
+	image := snapshotImage{File: filepath.Join(snapshotsOf(b), snap+".img")}
+	info, err := os.Stat(image.File)
+	if errors.Is(err, os.ErrNotExist) {
+		return image, notFound("snapshot")
+	}
+	if err != nil {
+		return image, fmt.Errorf("snapshot %s of %s: %w", snap, b.Name, err)
+	}
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		return image, fmt.Errorf("snapshot %s of %s: no block count", snap, b.Name)
+	}
+	image.SizeBytes, image.UsedBytes = info.Size(), int64(stat.Blocks)*512
+	return image, nil
+}
+
+// deleteSnapshot answers DELETE /ext/luns/{id}/snapshots/{snap}.
+func (wr *writer) deleteSnapshot(snap string) change {
+	return func(_ context.Context, id string, _ json.RawMessage) (any, error) {
+		b, err := wr.lunInDir(id)
+		if err != nil {
+			return nil, err
+		}
+		image, err := snapshotFile(b, snap)
+		if err != nil {
+			return nil, err
+		}
+		if err := os.Remove(image.File); err != nil {
+			return nil, fmt.Errorf("delete snapshot %s of %s: %w", snap, b.Name, err)
+		}
+		return struct{}{}, nil
+	}
+}
+
+// deleteSnapshots answers DELETE /ext/luns/{id}/snapshots: it deletes every
+// snapshot of a LUN, taken by hand or by its schedule, then their directory.
+// The LUN and its schedule stay as they are.
+func (wr *writer) deleteSnapshots(_ context.Context, id string, _ json.RawMessage) (any, error) {
+	b, err := wr.lunInDir(id)
+	if err != nil {
+		return nil, err
+	}
+	all, err := listSnapshots(b)
+	if err != nil {
+		return nil, err
+	}
+	dir := snapshotsOf(b)
+	for _, snap := range all {
+		if err := os.Remove(filepath.Join(dir, snap.ID+".img")); err != nil {
+			return nil, fmt.Errorf("delete snapshot %s of %s: %w", snap.ID, b.Name, err)
+		}
+	}
+	// A directory that holds files that are not snapshots is left with them.
+	err = os.Remove(dir)
+	if err != nil && !errors.Is(err, os.ErrNotExist) && !errors.Is(err, syscall.ENOTEMPTY) {
+		return nil, fmt.Errorf("remove the snapshot directory of %s: %w", b.Name, err)
+	}
+	return map[string]int{"deleted": len(all)}, nil
+}
+
+// restoreSnapshot answers POST /ext/luns/{id}/snapshots/{snap}/restore: it
+// creates a new LUN from the snapshot and leaves the original as it is. The
+// new LUN has its own serial number, so a host sees a different disk; the
+// file system inside keeps the identifier of the original.
+func (wr *writer) restoreSnapshot(snap string) change {
+	return func(ctx context.Context, id string, body json.RawMessage) (any, error) {
+		var in restoreRequest
+		if err := json.Unmarshal(body, &in); err != nil {
+			return nil, badRequest("body: %v", err)
+		}
+		if !lunNamePattern.MatchString(in.Name) {
+			return nil, badRequest("name: 1 to 63 letters, digits, '_', '.' or '-', starting with a letter or digit")
+		}
+		b, err := wr.lunInDir(id)
+		if err != nil {
+			return nil, err
+		}
+		source, err := snapshotFile(b, snap)
+		if err != nil {
+			return nil, err
+		}
+		iqns, err := wr.newLUNTargets(in)
+		if err != nil {
+			return nil, err
+		}
+		if err := wr.checkRoom(in.Name, source.UsedBytes); err != nil {
+			return nil, err
+		}
+		file := filepath.Join(wr.lunDir, in.Name+".img")
+		if err := wr.clone(source.File, file); errors.Is(err, os.ErrExist) {
+			return nil, conflict("an image named %s already exists", filepath.Base(file))
+		} else if err != nil {
+			return nil, err
+		}
+		params := map[string]any{"name": in.Name, "file": file, "size": source.SizeBytes, "write_back": b.WriteCache, "targets": iqns}
+		if err := wr.lio.apply(ctx, "create_lun", params); err != nil {
+			wr.discardImage(file)
+			return nil, err
+		}
+		return wr.findLUN(in.Name)
+	}
+}
+
+// newLUNTargets checks that the name of a restored LUN is free and resolves
+// the host groups that will export it.
+func (wr *writer) newLUNTargets(in restoreRequest) ([]string, error) {
+	state, err := wr.state()
+	if err != nil {
+		return nil, err
+	}
+	for _, b := range state.stores {
+		if b.Name == in.Name {
+			return nil, conflict("a LUN named %q already exists", in.Name)
+		}
+	}
+	return targetIQNs(in.HostGroupIDs, state.targets)
+}

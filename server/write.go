@@ -126,6 +126,9 @@ type writer struct {
 	lunDir   string
 	roles    []string
 	checkDir func(dir string) error
+	clone    func(src, dst string) error
+	free     func(dir string) (int64, error)
+	attempts map[string]attempt
 	mu       sync.Mutex
 }
 
@@ -141,6 +144,7 @@ func (wr *writer) routes(mux *http.ServeMux) {
 	mux.HandleFunc("PATCH "+apiPrefix+"host-groups/{id}", wr.handle(wr.updateHostGroup))
 	mux.HandleFunc("DELETE "+apiPrefix+"host-groups/{id}", wr.handle(wr.deleteHostGroup))
 	mux.HandleFunc("PATCH "+chapRoute, wr.handleAudited(wr.setCHAP, withoutSecret))
+	wr.snapshotRoutes(mux)
 }
 
 // handle checks who asks, records the call as received, then applies it alone.
@@ -284,7 +288,7 @@ func (wr *writer) lunSize(in lunRequest) (int64, error) {
 	if err := wr.checkDir(wr.lunDir); err != nil {
 		return 0, &refusal{http.StatusServiceUnavailable, "ErrUnavailable", err.Error()}
 	}
-	free, err := freeBytes(wr.lunDir)
+	free, err := wr.free(wr.lunDir)
 	if err != nil {
 		return 0, err
 	}
@@ -337,6 +341,13 @@ func (wr *writer) deleteLUN(ctx context.Context, id string, _ json.RawMessage) (
 		if hosts := activeHosts(t); contains(t.Backstores, found.Name) && len(hosts) > 0 {
 			return nil, conflict("LUN %q is in use by %s: disconnect it first", found.Name, strings.Join(hosts, ", "))
 		}
+	}
+	snapshots, err := listSnapshots(*found)
+	if err != nil {
+		return nil, err
+	}
+	if len(snapshots) > 0 {
+		return nil, conflict("LUN %q has %d snapshot(s): delete them first", found.Name, len(snapshots))
 	}
 	if err := wr.lio.apply(ctx, "delete_lun", map[string]any{"name": found.Name}); err != nil {
 		return nil, err
