@@ -1,3 +1,4 @@
+# Template: install.sh replaces @POOL_UUID@ with the pool identifier of settings.env.
 [Unit]
 Description=iSCSI LUN storage (btrfs subvolume @iscsi of the UNAS pool)
 # Ubiquiti's storage daemon (usd) mounts the Drive volume only if the pool device is mounted nowhere.
@@ -6,12 +7,12 @@ Description=iSCSI LUN storage (btrfs subvolume @iscsi of the UNAS pool)
 # (no [Install] section; only rtslib-fb-targetctl.service pulls it in).
 DefaultDependencies=no
 After=usd.service local-fs.target
-AssertPathIsMountPoint=/volume/bb5f4058-8cae-48e0-86f1-ca6da9550d2e
+AssertPathIsMountPoint=/volume/@POOL_UUID@
 Conflicts=umount.target
 Before=umount.target
 
 [Mount]
-What=/dev/disk/by-uuid/bb5f4058-8cae-48e0-86f1-ca6da9550d2e
+What=/dev/disk/by-uuid/@POOL_UUID@
 Where=/mnt/iscsi
 Type=btrfs
 Options=subvol=/@iscsi,noatime

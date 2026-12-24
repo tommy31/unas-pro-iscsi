@@ -1,3 +1,4 @@
+# Template: install.sh replaces @POOL_UUID@ with the pool identifier of settings.env.
 [Unit]
 Description=iSCSI API for the UniFi Drive web UI (lists LIO, creates, edits and deletes LUNs and host groups)
 # Ordering only: this unit must never pull the LUN mount, which has to wait for the Drive volume.
@@ -7,7 +8,7 @@ After=network.target mnt-iscsi.mount rtslib-fb-targetctl.service
 ExecStart=/persistent/unas-iscsi/ui/unas-iscsid \
     -listen 127.0.0.1:16090 \
     -record /persistent/unas-iscsi/ui/exchanges.jsonl \
-    -pool-id bb5f4058-8cae-48e0-86f1-ca6da9550d2e \
+    -pool-id @POOL_UUID@ \
     -write-roles owner \
     -lun-dir /mnt/iscsi \
     -helper /persistent/unas-iscsi/ui/lio_apply.py
