@@ -348,7 +348,6 @@ docker run --rm --privileged -v "$PWD:/repo:ro" debian:trixie bash /repo/tests/t
 - Drive does not know the `@iscsi` subvolume. Pool operations in Drive (eject, RAID change) with iSCSI running have not been tried.
 - The UNAS Pro kernel has neither seccomp nor cgroup BPF filtering: the service holds `CAP_SYS_ADMIN` and must be considered a root service.
 - Throughput has only been measured over Wi-Fi with a userspace initiator.
-- A Talos Kubernetes node cannot use the native iSCSI volume of `k8s/test-iscsi.yaml`: its kubelet has no `iscsiadm`.
 
 ## Documentation
 
