@@ -36,6 +36,11 @@ class FakeACL:
         self._tag = None
         portal_group.acls.append(self)
 
+    def __setattr__(self, key, value):
+        if key.startswith("chap_"):
+            _record("%s %s=%s" % (key, self.node_wwn, value))
+        object.__setattr__(self, key, value)
+
     @property
     def tag(self):
         """Return the tag last set on this host."""
@@ -105,8 +110,13 @@ class FakeTPG:
     luns = property(lambda self: iter(self.exports))
 
     def set_attribute(self, key, value):
-        """Record one attribute of the portal group."""
+        """Record one attribute of the portal group and keep it for get_attribute."""
         _record("attribute %s=%s" % (key, value))
+        self.parent_target.attributes[key] = value
+
+    def get_attribute(self, key):
+        """Return an attribute of the portal group, CHAP being off until it is set."""
+        return self.parent_target.attributes.get(key, "0")
 
     def set_parameter(self, key, value):
         """Record one parameter of the portal group."""
@@ -115,7 +125,17 @@ class FakeTPG:
     def __setattr__(self, key, value):
         if key == "enable":
             _record("enable %s" % value)
+        if key.startswith("chap_"):
+            _record("%s group=%s" % (key, value))
+            self.parent_target.attributes[key] = value
+            return
         object.__setattr__(self, key, value)
+
+    def __getattr__(self, key):
+        """Return the CHAP credentials kept by the target, as rtslib reads them back from LIO."""
+        if key.startswith("chap_"):
+            return self.parent_target.attributes[key]
+        raise AttributeError(key)
 
 
 class FakeTarget:
@@ -126,7 +146,7 @@ class FakeTarget:
         if iqn in TARGETS:
             return TARGETS[iqn]
         target = object.__new__(cls)
-        target.wwn, target.acls, target.exports = iqn, [], []
+        target.wwn, target.acls, target.exports, target.attributes = iqn, [], [], {}
         TARGETS[iqn] = target
         return target
 
@@ -287,6 +307,36 @@ class LioApplyTest(unittest.TestCase):
         CALLS.clear()
         run("update_lun", {"name": "old", "targets": ["iqn.t:a", "iqn.t:b"]})
         self.assertEqual(CALLS, ["lookup storage old", "save"])
+
+    def test_set_chap_stores_credentials_before_requiring_them(self):
+        """Group and hosts hold the credentials before the target asks for them."""
+        run("set_chap", {"iqn": "iqn.t:a", "enabled": True, "userid": "kube", "password": "s3cret-s3cret"})
+        self.assertEqual(CALLS, [
+            "lookup target iqn.t:a",
+            "chap_userid group=kube", "chap_password group=s3cret-s3cret",
+            "chap_userid iqn.old:host=kube", "chap_password iqn.old:host=s3cret-s3cret",
+            "attribute authentication=1", "save",
+        ])
+
+    def test_set_chap_off_stops_requiring_before_clearing(self):
+        """CHAP stops being required before the credentials are removed."""
+        run("set_chap", {"iqn": "iqn.t:a", "enabled": False})
+        self.assertEqual(CALLS, [
+            "lookup target iqn.t:a", "attribute authentication=0",
+            "chap_userid group=", "chap_password group=",
+            "chap_userid iqn.old:host=", "chap_password iqn.old:host=", "save",
+        ])
+
+    def test_host_added_to_a_chap_group_gets_its_credentials(self):
+        """A new host of a group that requires CHAP logs in with the credentials of the group."""
+        run("set_chap", {"iqn": "iqn.t:a", "enabled": True, "userid": "kube", "password": "s3cret-s3cret"})
+        CALLS.clear()
+        run("update_target", {"iqn": "iqn.t:a", "initiators": [{"iqn": "iqn.old:host", "tag": ""}, {"iqn": "iqn.h:new", "tag": ""}]})
+        self.assertEqual(CALLS, [
+            "lookup target iqn.t:a", "acl iqn.h:new",
+            "chap_userid iqn.h:new=kube", "chap_password iqn.h:new=s3cret-s3cret",
+            "map old for iqn.h:new", "save",
+        ])
 
     def test_unknown_operation_is_refused(self):
         """An operation outside the list changes and saves nothing."""
