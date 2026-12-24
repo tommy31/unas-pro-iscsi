@@ -1,0 +1,113 @@
+# Test de bout en bout du LUN iSCSI du UNAS depuis cluster-1 (Talos, extension iscsi-tools).
+# Volume statique : aucun pilote CSI requis. Non appliqué, non testé.
+# Appliquer :  kubectl --context admin@cluster-1 apply -f test-iscsi.yaml
+# Résultat :   kubectl --context admin@cluster-1 -n unas-iscsi-test logs pod/iscsi-check
+# Retirer :    kubectl --context admin@cluster-1 delete -f test-iscsi.yaml
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: unas-iscsi-test
+  labels:
+    app.kubernetes.io/part-of: unas-iscsi
+    pod-security.kubernetes.io/enforce: restricted
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: unas-iscsi-test
+  labels:
+    app.kubernetes.io/part-of: unas-iscsi
+spec:
+  capacity:
+    storage: 10Gi
+  accessModes:
+    - ReadWriteOnce
+  # Retain : supprimer le PV ne touche pas au LUN sur le NAS.
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: ""
+  volumeMode: Filesystem
+  claimRef:
+    namespace: unas-iscsi-test
+    name: iscsi-test
+  iscsi:
+    targetPortal: 192.168.1.106:3260
+    iqn: iqn.2026-12.lan.unas:k8s-test
+    lun: 0
+    fsType: ext4
+    readOnly: false
+    # IQN unique imposé quel que soit le nœud : il correspond à la seule ACL créée sur le NAS.
+    initiatorName: iqn.2026-12.lan.cluster-1:unas-test
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: iscsi-test
+  namespace: unas-iscsi-test
+  labels:
+    app.kubernetes.io/part-of: unas-iscsi
+spec:
+  accessModes:
+    - ReadWriteOnce
+  storageClassName: ""
+  volumeName: unas-iscsi-test
+  resources:
+    requests:
+      storage: 10Gi
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: iscsi-check
+  namespace: unas-iscsi-test
+  labels:
+    app.kubernetes.io/name: iscsi-check
+    app.kubernetes.io/part-of: unas-iscsi
+spec:
+  restartPolicy: Never
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 1000
+    runAsGroup: 1000
+    fsGroup: 1000
+    seccompProfile:
+      type: RuntimeDefault
+  containers:
+    - name: check
+      image: busybox:1.36
+      command:
+        - sh
+        - -ec
+        # Écrit 200 Mo aléatoires, force l'écriture sur le LUN, relit et compare les sommes de contrôle.
+        - |
+          dd if=/dev/urandom of=/tmp/src.bin bs=1M count=200
+          want=$(sha256sum < /tmp/src.bin)
+          cp /tmp/src.bin /data/check.bin
+          sync
+          got=$(sha256sum < /data/check.bin)
+          df -h /data
+          if [ "$want" = "$got" ]; then echo "RESULT: OK"; else echo "RESULT: MISMATCH"; exit 1; fi
+      securityContext:
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities:
+          drop: ["ALL"]
+      resources:
+        requests:
+          cpu: 100m
+          memory: 64Mi
+        limits:
+          cpu: "1"
+          memory: 512Mi
+      volumeMounts:
+        - name: data
+          mountPath: /data
+        - name: tmp
+          mountPath: /tmp
+  volumes:
+    - name: data
+      persistentVolumeClaim:
+        claimName: iscsi-test
+    - name: tmp
+      emptyDir:
+        sizeLimit: 300Mi
