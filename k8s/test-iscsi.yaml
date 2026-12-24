@@ -1,8 +1,8 @@
-# Test de bout en bout du LUN iSCSI du UNAS depuis cluster-1 (Talos, extension iscsi-tools).
-# Volume statique : aucun pilote CSI requis. Non appliqué, non testé.
-# Appliquer :  kubectl --context admin@cluster-1 apply -f test-iscsi.yaml
-# Résultat :   kubectl --context admin@cluster-1 -n unas-iscsi-test logs pod/iscsi-check
-# Retirer :    kubectl --context admin@cluster-1 delete -f test-iscsi.yaml
+# End-to-end test of the UNAS iSCSI LUN from cluster-1 (Talos, iscsi-tools extension).
+# Static volume: no CSI driver required. Applied once on Talos v1.14.8, where it fails: the kubelet has no iscsiadm.
+# Apply:   kubectl --context admin@cluster-1 apply -f test-iscsi.yaml
+# Result:  kubectl --context admin@cluster-1 -n unas-iscsi-test logs pod/iscsi-check
+# Remove:  kubectl --context admin@cluster-1 delete -f test-iscsi.yaml
 ---
 apiVersion: v1
 kind: Namespace
@@ -23,7 +23,7 @@ spec:
     storage: 10Gi
   accessModes:
     - ReadWriteOnce
-  # Retain : supprimer le PV ne touche pas au LUN sur le NAS.
+  # Retain: deleting the PV does not touch the LUN on the NAS.
   persistentVolumeReclaimPolicy: Retain
   storageClassName: ""
   volumeMode: Filesystem
@@ -36,7 +36,7 @@ spec:
     lun: 0
     fsType: ext4
     readOnly: false
-    # IQN unique imposé quel que soit le nœud : il correspond à la seule ACL créée sur le NAS.
+    # Single IQN imposed whatever the node: it matches the only ACL created on the NAS.
     initiatorName: iqn.2026-12.lan.cluster-1:unas-test
 ---
 apiVersion: v1
@@ -78,7 +78,7 @@ spec:
       command:
         - sh
         - -ec
-        # Écrit 200 Mo aléatoires, force l'écriture sur le LUN, relit et compare les sommes de contrôle.
+        # Writes 200 MB of random data, forces it onto the LUN, reads it back and compares the checksums.
         - |
           dd if=/dev/urandom of=/tmp/src.bin bs=1M count=200
           want=$(sha256sum < /tmp/src.bin)
