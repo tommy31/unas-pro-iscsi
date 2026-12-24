@@ -1,0 +1,6 @@
+# Files copied from the NAS: Ubiquiti binaries and kernel headers, not ours to publish.
+from-unas/
+# Build outputs: kernel modules and service binaries, rebuilt from the sources.
+out/
+__pycache__/
+.DS_Store
