@@ -61,6 +61,8 @@ func (f *fakeChanger) apply(_ context.Context, op string, params map[string]any)
 		tpg := filepath.Join(f.root, "iscsi", params["iqn"].(string), portalGroup)
 		put(f.t, filepath.Join(tpg, "enable"), "1")
 		put(f.t, filepath.Join(tpg, "param", "TargetAlias"), params["alias"].(string))
+		put(f.t, filepath.Join(tpg, "attrib", "authentication"), "0")
+		put(f.t, filepath.Join(tpg, "auth", "userid"), unsetAuth)
 		for _, dir := range []string{"acls", filepath.Join("np", "0.0.0.0:3260")} {
 			if err := os.MkdirAll(filepath.Join(tpg, dir), 0o755); err != nil {
 				f.t.Fatal(err)
@@ -72,6 +74,8 @@ func (f *fakeChanger) apply(_ context.Context, op string, params map[string]any)
 		f.updateTarget(params)
 	case "update_lun":
 		f.updateLUN(params)
+	case "set_chap":
+		f.setCHAP(params)
 	}
 	if op == f.failAfter {
 		return errors.New("change applied but helper failed")

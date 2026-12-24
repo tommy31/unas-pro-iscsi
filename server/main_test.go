@@ -68,6 +68,8 @@ func fakeLIO(t *testing.T) string {
 	put(t, filepath.Join(root, "iscsi", "discovery_auth", "enforce_discovery_auth"), "0")
 	put(t, filepath.Join(tpg, "enable"), "1")
 	put(t, filepath.Join(tpg, "param", "TargetAlias"), "VM hosts")
+	put(t, filepath.Join(tpg, "attrib", "authentication"), "0")
+	put(t, filepath.Join(tpg, "auth", "userid"), unsetAuth)
 	put(t, filepath.Join(tpg, "lun", "lun_0", "alua_tg_pt_gp"), "")
 	put(t, filepath.Join(tpg, "acls", testHost, "tag"), "linux")
 	put(t, filepath.Join(tpg, "acls", testHost, "info"), noSessionPrefix+" for Initiator Endpoint: "+testHost)
