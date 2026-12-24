@@ -140,10 +140,17 @@ func (wr *writer) routes(mux *http.ServeMux) {
 	mux.HandleFunc("POST "+apiPrefix+"host-groups", wr.handle(wr.createHostGroup))
 	mux.HandleFunc("PATCH "+apiPrefix+"host-groups/{id}", wr.handle(wr.updateHostGroup))
 	mux.HandleFunc("DELETE "+apiPrefix+"host-groups/{id}", wr.handle(wr.deleteHostGroup))
+	mux.HandleFunc("PATCH "+chapRoute, wr.handleAudited(wr.setCHAP, withoutSecret))
 }
 
-// handle checks who asks, records the call, then applies it alone.
+// handle checks who asks, records the call as received, then applies it alone.
 func (wr *writer) handle(do change) http.HandlerFunc {
+	return wr.handleAudited(do, func(body json.RawMessage) json.RawMessage { return body })
+}
+
+// handleAudited does the same, but records what audited makes of the body: a
+// call that carries a secret must not leave it in the audit file.
+func (wr *writer) handleAudited(do change, audited func(json.RawMessage) json.RawMessage) http.HandlerFunc {
 	return func(w http.ResponseWriter, req *http.Request) {
 		if err := wr.authorize(req); err != nil {
 			respondError(w, req, err)
@@ -154,7 +161,7 @@ func (wr *writer) handle(do change) http.HandlerFunc {
 			writeError(w, status, "ErrBadRequest", err.Error())
 			return
 		}
-		if err := wr.audit.record(exchange{Time: wr.audit.now(), Method: req.Method, Path: req.URL.Path, Body: body}); err != nil {
+		if err := wr.audit.record(exchange{Time: wr.audit.now(), Method: req.Method, Path: req.URL.Path, Body: audited(body)}); err != nil {
 			internalError(w, "record the change", err)
 			return
 		}

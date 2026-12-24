@@ -13,6 +13,7 @@ const (
 	serialPrefix    = "T10 VPD Unit Serial Number: "
 	noSessionPrefix = "No active iSCSI Session"
 	portalGroup     = "tpgt_1"
+	unsetAuth       = "NULL" // what LIO shows for a CHAP attribute that holds nothing
 )
 
 // backstore is one fileio storage object of LIO, with the size of its image file.
@@ -40,6 +41,8 @@ type target struct {
 	Portals    []string
 	Backstores []string
 	Initiators []initiator
+	CHAP       bool
+	CHAPUser   string
 }
 
 // lioReader reads the live LIO configuration from configfs. It never writes.
@@ -158,8 +161,28 @@ func readTarget(dir string) (target, error) {
 	if t.Backstores, err = mappedBackstores(tpg); err != nil {
 		return t, err
 	}
-	t.Initiators, err = readInitiators(filepath.Join(tpg, "acls"))
+	if t.Initiators, err = readInitiators(filepath.Join(tpg, "acls")); err != nil {
+		return t, err
+	}
+	t.CHAP, t.CHAPUser, err = readCHAP(tpg)
 	return t, err
+}
+
+// readCHAP tells whether a portal group requires CHAP, and with which user
+// name. The secret is never read.
+func readCHAP(tpg string) (bool, string, error) {
+	required, err := readTrimmed(filepath.Join(tpg, "attrib", "authentication"))
+	if err != nil {
+		return false, "", err
+	}
+	user, err := readTrimmed(filepath.Join(tpg, "auth", "userid"))
+	if err != nil {
+		return false, "", err
+	}
+	if user == unsetAuth {
+		user = ""
+	}
+	return required == "1", user, nil
 }
 
 // mappedBackstores returns the names of the storage objects exported by a portal group.
