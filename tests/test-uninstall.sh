@@ -314,6 +314,13 @@ run_uninstall --keep-luns
 check "stops" failed_with "must run as root"
 check "nothing changed" nothing_changed
 
+echo "== the S3 server is still installed"
+new_case
+touch "$UNITDIR/unas-s3.service"
+run_uninstall --keep-luns
+check "stops, names s3-uninstall.sh" failed_with "s3-uninstall.sh"
+check "nothing changed" nothing_changed
+
 echo "== an iSCSI host is connected"
 new_case
 printf 'InitiatorName: iqn.2026-12.lan.host:a\nSession State: TARG_SESS_STATE_LOGGED_IN\n' \
