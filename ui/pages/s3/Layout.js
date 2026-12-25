@@ -18,7 +18,7 @@ kit.define("pages/s3/Layout", function (drive) {
 
   var Container = styled.div.withConfig({ displayName: "UnasKitS3Layout__Container" })(["display:flex;height:100%;width:100%;position:relative;overflow:hidden;"]);
   var Left = styled.div.withConfig({ displayName: "UnasKitS3Layout__LeftSidebar" })(
-    ["display:flex;flex-direction:column;flex-shrink:0;gap:8px;width:272px;padding:12px;overflow:auto;"]);
+    ["display:flex;flex-direction:column;flex-shrink:0;gap:8px;width:272px;padding:12px;overflow:auto;border-right:1px solid ", ";"], token("color-divider"));
   var Right = styled.div.withConfig({ displayName: "UnasKitS3Layout__RightContent" })(
     ["display:flex;flex-direction:column;padding:12px;background:", ";flex:1;overflow:auto;"], token("color-mainbody-bg"));
   var Groups = styled.div.withConfig({ displayName: "UnasKitS3Layout__Filters" })(["display:flex;flex-direction:column;"]);
