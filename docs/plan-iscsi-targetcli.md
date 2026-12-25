@@ -1,6 +1,6 @@
 # Plan: iSCSI on a UNAS Pro with LIO and targetcli-fb (btrfs)
 
-This document is the plan written before the work and the journal kept during it. It is history: to install, follow the [README](../README.md), which describes the current scripts.
+This document is the plan written before the work and the journal kept during it. It is history: to install, follow [installation.md](installation.md), which describes the current scripts. The paths it names are those of the time: on 2026-12-25 the project was renamed from `unas-pro-iscsi` to `unas-pro-kit` and its files were grouped under `platform/` and `features/`.
 
 Status on 2026-12-24: phases 1 to 6 executed on the UNAS and validated by reboots. Phase 7 (firmware update) not executed and not tested. Beyond the original plan, the iSCSI screens of UniFi Drive now drive LIO (see the last journal entries). The sections below the journal are the original plan; where the work departed from it, a note says so.
 
