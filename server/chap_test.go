@@ -158,27 +158,3 @@ func TestWithoutSecret(t *testing.T) {
 		}
 	}
 }
-
-// TestServeExtension checks that the script is served to authenticated users only, and never cached blindly.
-func TestServeExtension(t *testing.T) {
-	srv, _ := testServer(t, fakeLIO(t), oneNIC)
-	req, err := http.NewRequest(http.MethodGet, srv.URL+apiPrefix+"ext/drive.js", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	req.Header.Set("X-UserId", testUser)
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK || !strings.HasPrefix(resp.Header.Get("Content-Type"), "text/javascript") || resp.Header.Get("Cache-Control") != "no-cache" {
-		t.Errorf("got %d %v", resp.StatusCode, resp.Header)
-	}
-	if len(extensionScript) == 0 {
-		t.Error("the extension script is empty")
-	}
-	if status, _ := do(t, srv, http.MethodGet, apiPrefix+"ext/drive.js", "", ""); status != http.StatusForbidden {
-		t.Errorf("without a session: got %d, want 403", status)
-	}
-}

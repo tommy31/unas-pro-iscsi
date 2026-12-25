@@ -6,7 +6,6 @@ import (
 	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
-	_ "embed"
 	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
@@ -30,14 +29,13 @@ import (
 	"unicode/utf8"
 )
 
-// The S3 page of the Drive extension. It is a client of the S3 server that
+// The API of the S3 page of the Drive interface. It is a client of the S3 server that
 // s3-install.sh sets up (rclone serve s3), reached on the loopback with one of
 // its key pairs: unas-iscsid never touches the files of the shared drive, so it
 // needs no right on them, and what the page creates is created by rclone, like
 // what any S3 client creates.
 const (
-	s3ScriptRoute = apiPrefix + "ext/s3.js"
-	s3Route       = apiPrefix + "ext/s3/"
+	s3Route = apiPrefix + "ext/s3/"
 
 	s3Region         = "us-east-1"
 	s3SignedHeaders  = "host;x-amz-content-sha256;x-amz-date"
@@ -61,11 +59,6 @@ const (
 	// The page deletes at most this many objects in one call.
 	maxPurgeKeys = 1000
 )
-
-// s3Script is the S3 page, loaded by the extension script of the Drive web UI.
-//
-//go:embed ext/s3.js
-var s3Script []byte
 
 var (
 	// What rclone accepts when it creates a bucket.
@@ -607,9 +600,8 @@ func (a s3API) handle(change bool, limit time.Duration, do s3Call) http.HandlerF
 	}
 }
 
-// routes registers the page and its calls.
+// routes registers the calls of the S3 page.
 func (a s3API) routes(mux *http.ServeMux) {
-	mux.HandleFunc("GET "+s3ScriptRoute, serveS3Script)
 	mux.HandleFunc("GET "+s3Route+"status", a.status)
 	mux.HandleFunc("GET "+s3Route+"certificate", a.certificate)
 	mux.HandleFunc("GET "+s3Route+"buckets", a.handle(false, s3CallTimeout, listBuckets))
@@ -622,15 +614,6 @@ func (a s3API) routes(mux *http.ServeMux) {
 	mux.HandleFunc("DELETE "+s3Route+"buckets/{bucket}/object", a.handle(true, s3CallTimeout, deleteObject))
 	mux.HandleFunc("GET "+s3Route+"buckets/{bucket}/object", a.download)
 	mux.HandleFunc("PUT "+s3Route+"buckets/{bucket}/object", a.upload)
-}
-
-// serveS3Script answers GET /ext/s3.js: the page, which changes with the binary.
-func serveS3Script(w http.ResponseWriter, _ *http.Request) {
-	w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
-	w.Header().Set("Cache-Control", "no-cache")
-	if _, err := w.Write(s3Script); err != nil {
-		log.Printf("ERROR send the S3 page: %v", err)
-	}
 }
 
 // status answers GET /ext/s3/status: whether the server is configured,

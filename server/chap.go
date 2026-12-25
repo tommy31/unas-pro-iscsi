@@ -2,24 +2,15 @@ package main
 
 import (
 	"context"
-	_ "embed"
 	"encoding/json"
 	"net/http"
 	"regexp"
 )
 
 const (
-	extensionRoute = apiPrefix + "ext/drive.js"
-	chapRoute      = apiPrefix + "ext/host-groups/{id}/chap"
-	redacted       = "[redacted]"
+	chapRoute = apiPrefix + "ext/host-groups/{id}/chap"
+	redacted  = "[redacted]"
 )
-
-// extensionScript runs in the Drive web UI, loaded by the nginx rule
-// shared-runnable-iscsi-ext.conf. It is part of the binary so that the script
-// and the API it calls always match.
-//
-//go:embed ext/drive.js
-var extensionScript []byte
 
 var (
 	chapUserPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:@-]{0,62}$`)
@@ -39,16 +30,6 @@ type chapRequest struct {
 	Enabled  bool   `json:"enabled"`
 	Username string `json:"username"`
 	Secret   string `json:"secret"`
-}
-
-// serveExtension answers GET /ext/drive.js. The browser checks for a newer
-// script at each page load: the script changes with the binary.
-func serveExtension(w http.ResponseWriter, _ *http.Request) {
-	w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
-	w.Header().Set("Cache-Control", "no-cache")
-	if _, err := w.Write(extensionScript); err != nil {
-		internalError(w, "send the extension script", err)
-	}
 }
 
 // getCHAP answers GET /ext/host-groups/{id}/chap.
