@@ -48,6 +48,8 @@ UniFi Drive ships iSCSI screens, but its server refuses them on a btrfs pool and
 | `server/` | `unas-iscsid`, in Go |
 | `server/ext/drive.js` | extension script of the Drive interface, built into `unas-iscsid` |
 | `server/ext/s3.js` | script of the S3 page of the Drive interface, built into `unas-iscsid` |
+| `csi/` | `unas-csi-driver-iscsi`, the Kubernetes CSI driver that uses the volume API, in Go |
+| `charts/unas-csi-driver-iscsi/` | Helm chart of the CSI driver, with its own README |
 | `tests/` | tests of the shell scripts, run in containers |
 | `k8s/test-iscsi.yaml` | test of a static iSCSI volume from Kubernetes |
 | `tools/` | helpers to inspect Go binaries |
@@ -510,7 +512,7 @@ Every call needs an allowed role, reading included: listing and downloading obje
 
 ## Volume API for Kubernetes (optional, off by default)
 
-`unas-iscsid` can also serve an API that creates and deletes volumes without a UniFi OS session, for a Kubernetes CSI driver. It is off unless the service is started with `-csi-listen`, and `install.sh` never turns it on. The driver itself is not in this repository yet.
+`unas-iscsid` can also serve an API that creates and deletes volumes without a UniFi OS session, for a Kubernetes CSI driver. It is off unless the service is started with `-csi-listen`, and `install.sh` never turns it on. The driver is in `csi/` and its Helm chart in `charts/unas-csi-driver-iscsi/`: the [README of the chart](charts/unas-csi-driver-iscsi/README.md) covers the Kubernetes side.
 
 A volume is an image file in the LUN directory, its LIO storage object, and a target of its own that exports it as LUN 0. The API shares the lock of the Drive API, so the two never change LIO at the same time. A volume appears in the Drive screens like any LUN, with a Host Group of its name.
 
@@ -588,7 +590,7 @@ To close the API: remove the rule from `/data/unifi-core/config/http/` and reloa
 
 ### What was tested with Kubernetes
 
-On the test NAS, with a CSI driver on a Talos Kubernetes cluster (2026-12-24): a volume created from a PersistentVolumeClaim, attached and mounted on a node, then on another one, the allowed host following the node; a call without token refused. Not tested: the deletion of a volume by the driver, a restart of the NAS or of a node while a volume is attached.
+On the test NAS, with the driver of `csi/` installed by its chart on a Talos Kubernetes cluster (2026-12-24): a volume created from a PersistentVolumeClaim, attached and mounted on a node, then on another one, the allowed host following the node; a call without token refused. Not tested: the deletion of a volume by the driver, a restart of the NAS or of a node while a volume is attached.
 
 ## Parameters
 
@@ -638,6 +640,13 @@ Service:
 
 ```bash
 docker run --rm -v "$PWD/server:/src:ro" golang:1 sh -c 'cp -r /src /tmp/s && cd /tmp/s && go vet ./... && go test -cover ./...'
+```
+
+CSI driver and its chart:
+
+```bash
+docker run --rm -v "$PWD/csi:/src:ro" golang:1 sh -c 'cp -r /src /tmp/s && cd /tmp/s && go vet ./... && go test -cover ./...'
+docker run --rm -v "$PWD/charts:/charts:ro" alpine/helm:3.16.4 lint /charts/unas-csi-driver-iscsi --set nas.url=https://192.168.1.106/unas-iscsi/csi/v1 --set nas.existingSecret=unas-csi --set storageClass.portal=192.168.1.106:3260
 ```
 
 LIO script:
@@ -729,3 +738,4 @@ docker run --rm -v "$PWD:/repo:ro" unas-s3-page-test bash /repo/tests/test-s3-pa
 ## Documentation
 
 - [docs/plan-iscsi-targetcli.md](docs/plan-iscsi-targetcli.md): plan and journal of the first installation, phase by phase.
+- [charts/unas-csi-driver-iscsi/README.md](charts/unas-csi-driver-iscsi/README.md): installation and parameters of the CSI driver on Kubernetes.
