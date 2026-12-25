@@ -1,8 +1,8 @@
-# End-to-end test of the UNAS iSCSI LUN from cluster-1.
-# Static volume: no CSI driver required.
-# Apply:   kubectl --context admin@cluster-1 apply -f test-iscsi.yaml
-# Result:  kubectl --context admin@cluster-1 -n unas-iscsi-test logs pod/iscsi-check
-# Remove:  kubectl --context admin@cluster-1 delete -f test-iscsi.yaml
+# Static iSCSI volume on a UNAS Pro, with a pod that writes to it and reads it back. No CSI driver required.
+# Before applying: create the Host Group and the LUN in Drive, then set targetPortal, iqn and initiatorName below.
+# Apply:   kubectl apply -f test-iscsi.yaml
+# Result:  kubectl -n unas-iscsi-test logs pod/iscsi-check
+# Remove:  kubectl delete -f test-iscsi.yaml
 ---
 apiVersion: v1
 kind: Namespace
@@ -37,7 +37,7 @@ spec:
     fsType: ext4
     readOnly: false
     # Single IQN imposed whatever the node: it matches the only ACL created on the NAS.
-    initiatorName: iqn.2026-12.lan.cluster-1:unas-test
+    initiatorName: iqn.2026-12.lan.kubernetes:unas-test
 ---
 apiVersion: v1
 kind: PersistentVolumeClaim

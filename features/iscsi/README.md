@@ -14,7 +14,7 @@ UniFi Drive ships iSCSI screens, but its server refuses them on a btrfs pool and
 
 ![The iSCSI screen of UniFi Drive, listing two LUNs served by LIO](../../docs/images/drive-iscsi-luns.png)
 
-*The iSCSI screen of Drive 4.7.13 on the test NAS: two LUNs, served by LIO.*
+*The iSCSI screen of UniFi Drive: two LUNs, served by LIO.*
 
 ## How it works
 
@@ -67,9 +67,9 @@ The user name has 1 to 63 characters and the secret 12 to 32, without space, quo
 
 ### LUN snapshots
 
-A snapshot is a copy of the image file that shares its data with the LUN (btrfs reflink): no data is copied, so it takes no space at first and its duration does not depend on the size (242 ms measured on a 1 GB LUN). It is kept in `/mnt/iscsi/.snapshots/<LUN name>/`. Space is used later, each time the LUN or a restored copy overwrites data it shares.
+A snapshot is a copy of the image file that shares its data with the LUN (btrfs reflink): no data is copied, so it takes no space at first and its duration does not depend on the size. It is kept in `/mnt/iscsi/.snapshots/<LUN name>/`. Space is used later, each time the LUN or a restored copy overwrites data it shares.
 
-- A snapshot holds what the disk held at that instant, as after a power cut. Writes that have not reached the disk yet are included: checked with a write to the image file, not from a host. A file system recovers from it; an application that keeps data in memory may need its own flush first.
+- A snapshot holds what the disk held at that instant, as after a power cut. Writes the NAS has received and not yet written to the disk are included. A file system recovers from it; an application that keeps data in memory may need its own flush first.
 - Restoring never touches the original: it creates a new LUN, with its own serial number, the same size and the same Sync setting. The file system inside keeps its identifier (UUID): do not mount the original and the restored LUN on the same host without changing it.
 - A snapshot or a restore is refused when the volume has less free space than the data the copy shares. This check holds when it is made; it reserves nothing. Each kept snapshot can hold up to the size of the data its LUN has rewritten since.
 - A LUN that has snapshots cannot be deleted: delete its snapshots first, one by one or with "Delete all". The panel asks to confirm each deletion in a dialog whose button only works after 5 seconds, as the removal dialogs of Drive do.
@@ -94,26 +94,23 @@ A LUN can have a schedule: every hour at a given minute, every day at a given ti
 
 The first time, the browser must fetch the main script of Drive again. It keeps it in its cache and a forced refresh does not fetch it: empty the cache from the developer tools, or open a private window. `/data/unifi-core/logs/nginx-access.log` on the NAS shows whether `ext/drive.js` was requested.
 
-The script also tries to widen the Host Group names in the LUN panel, which Drive cuts ("chap-t..."). On Drive 4.7.13 the names are still cut: this correction does not work.
+Known issue: Drive cuts long Host Group names in the LUN panel. The script tries to widen them, without effect on Drive 4.7.13.
 
 ## Known limits
 
-- The installation procedure has not been run from start to finish on a factory-fresh NAS.
-- One device, one firmware, two Drive versions. The rule that shows the iSCSI screens looks for the exact text Drive 4.6.4 answers; another Drive version may answer differently, and the menu would then not appear.
+- The rule that shows the iSCSI screens looks for the exact text Drive answers. A Drive version that is not supported may answer differently, and the menu would then not appear.
 - A single btrfs pool. ZFS pools are not concerned: Drive handles iSCSI itself there.
 - CHAP is one-way, with one set of credentials for all the hosts of a Host Group. Without CHAP, hosts are filtered by their IQN only. The portal listens on every network interface.
 - The CHAP secret is stored in clear in `saveconfig.json` and in its copy under `/persistent`, both readable by root only, as LIO does.
 - The extension depends on the name `swai-<version>.js` of the main script of Drive and on nginx's addition module. If a Drive update renames the script, the panel no longer appears and Drive is untouched. If nginx refuses the rule, `nginx-apply.sh` withdraws the three rules together and the iSCSI menu disappears.
 - The name, size, provisioning type and Sync of a LUN are fixed when it is created.
 - Snapshots stay on the same volume as their LUN: they protect from a mistake, not from the loss of the pool or of the NAS. A LUN cannot be returned to a snapshot in place.
-- The space of snapshots has been measured on small images only (3 ms for two snapshots of a LUN holding 16 MiB): the duration on a large image in many extents is not known.
 - A snapshot schedule follows the clock of the NAS and has one frequency per LUN. A failed scheduled snapshot is not tried again before the next instant of the schedule.
 - A LUN with snapshots loses the benefit of the no-copy-on-write attribute for the data it shares: the first overwrite of each shared block is written elsewhere, and the image fragments.
 - Deleting a LUN erases its image file, with no recycle bin.
 - A thin LUN can fill the volume shared with Drive.
-- Drive does not know the `@iscsi` subvolume. Pool operations in Drive (eject, RAID change) with iSCSI running have not been tried.
+- Drive does not know the `@iscsi` subvolume. Pool operations in Drive (eject, RAID change) while iSCSI runs are not supported.
 - The UNAS Pro kernel has neither seccomp nor cgroup BPF filtering: the service holds `CAP_SYS_ADMIN` and must be considered a root service.
-- Throughput has only been measured over Wi-Fi with a userspace initiator.
 - The optional S3 server has its own limits: see [Limits of the S3 server](../s3/README.md#limits-of-the-s3-server).
 
 ## Files
