@@ -15,6 +15,7 @@ OVERRIDE=unas-kit-override.js
 EXTENSION="$EXTENSION_RULE $OVERRIDE"
 CHUNKS='WEBPACK_CHUNK_DRIVE_@ubnt/unifi-drive-ui@9.9.9'
 KUBERNETES=shared-runnable-iscsi-csi.conf
+SECRETS=shared-runnable-secrets-api.conf
 failures=0
 
 # Report one expectation and count it when it fails.
@@ -131,6 +132,7 @@ case \$1 in
         [ ! -e "$ROOT/rejects-screens" ] || [ ! -e "$DEST/shared-runnable-iscsi-flag.conf" ] || exit 1
         [ ! -e "$ROOT/rejects-extension" ] || [ ! -e "$DEST/shared-runnable-iscsi-ext.conf" ] || exit 1
         [ ! -e "$ROOT/rejects-kubernetes" ] || [ ! -e "$DEST/shared-runnable-iscsi-csi.conf" ] || exit 1
+        [ ! -e "$ROOT/rejects-secrets" ] || [ ! -e "$DEST/shared-runnable-secrets-api.conf" ] || exit 1
         ;;
 esac
 exit 0
@@ -152,6 +154,8 @@ run() {
     local expr pair
     expr="s|^BASE=.*|BASE=$BASE|;s|^DEST=.*|DEST=$DEST|;s|^STATE=.*|STATE=$STATE|"
     expr="$expr;s|^MANIFEST=.*|MANIFEST=$DRIVE/config/config.json|;s|^DRIVE_UI=.*|DRIVE_UI=$DRIVE/ui|"
+    # The Secrets API counts as installed once the case has created this file.
+    expr="$expr;s|^SECRETS_UNIT=.*|SECRETS_UNIT=$ROOT/unas-secretsd.service|"
     for pair in "$@"; do
         expr="$expr;s|^${pair%%=*}=.*|$pair|"
     done
@@ -178,8 +182,40 @@ check "nginx reloaded" reloaded
 check "state: screens active" state "screens active"
 check "state: extension active, with the script" state "extension active swai-9.9.9.js"
 check "state: kubernetes off" state "kubernetes off"
-check "state: one line per group" [ "$(wc -l < "$STATE")" -eq 3 ]
+check "Secrets rule not installed" absent "$SECRETS"
+check "state: secrets off" state "secrets off"
+check "state: one line per group" [ "$(wc -l < "$STATE")" -eq 4 ]
 check "nothing kept aside" [ ! -e "$BASE/rejected" ]
+
+echo "== Secrets API installed"
+new_case
+touch "$ROOT/unas-secretsd.service"
+run
+check "exit 0" [ $? -eq 0 ]
+# shellcheck disable=SC2086
+check "screens, extension and Secrets rule installed" installed $SCREENS $EXTENSION "$SECRETS"
+check "Secrets rule is the one of the repository" cmp -s "$REPO/features/secrets/nas/nginx/$SECRETS" "$DEST/$SECRETS"
+check "state: secrets active" state "secrets active"
+
+echo "== Secrets API removed after a run that published its rule"
+rm "$ROOT/unas-secretsd.service"
+: > "$CALLS"
+run
+check "exit 0" [ $? -eq 0 ]
+check "Secrets rule withdrawn" absent "$SECRETS"
+check "state: secrets off" state "secrets off"
+
+echo "== nginx refuses the Secrets rule only"
+new_case
+touch "$ROOT/unas-secretsd.service" "$ROOT/rejects-secrets"
+run
+check "exit 1" [ $? -eq 1 ]
+# shellcheck disable=SC2086
+check "screens and extension stay" installed $SCREENS $EXTENSION
+check "Secrets rule taken out" absent "$SECRETS"
+check "Secrets rule kept aside" kept_aside "$SECRETS"
+check "nginx reloaded" reloaded
+check "state: secrets refused" state_starts "secrets refused"
 
 echo "== volume API on"
 new_case
@@ -380,7 +416,7 @@ check "second run: exit 0" [ $? -eq 0 ]
 check "second run: rule for the new name only" rule_names swai-10.0.0.js
 check "second run: nginx reloaded" reloaded
 check "second run: state names the new script" state "extension active swai-10.0.0.js"
-check "second run: state has one line per group" [ "$(wc -l < "$STATE")" -eq 3 ]
+check "second run: state has one line per group" [ "$(wc -l < "$STATE")" -eq 4 ]
 
 echo "== volume API switched off after a run"
 new_case
