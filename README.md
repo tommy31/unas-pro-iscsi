@@ -16,6 +16,10 @@ UniFi Drive ships iSCSI screens, but its server refuses them on a btrfs pool and
 2. loading these modules and restoring the targets at boot, after the Drive volume is mounted;
 3. a service, `unas-iscsid`, that answers the iSCSI calls of the Drive screens by driving LIO.
 
+![The iSCSI screen of UniFi Drive, listing two LUNs served by LIO](docs/images/drive-iscsi-luns.png)
+
+*The iSCSI screen of Drive 4.7.13 on the test NAS: two LUNs, served by LIO.*
+
 ## How it works
 
 - The LUNs are image files in `/mnt/iscsi`, a btrfs subvolume `@iscsi` of the pool, next to the subvolume Drive uses, with copy-on-write off.
@@ -47,7 +51,7 @@ UniFi Drive ships iSCSI screens, but its server refuses them on a btrfs pool and
 | `tests/` | tests of the shell scripts, run in containers |
 | `k8s/test-iscsi.yaml` | test of a static iSCSI volume from Kubernetes |
 | `tools/` | helpers to inspect Go binaries |
-| `docs/` | plan and journal of the first installation |
+| `docs/` | plan and journal of the first installation; screenshots in `docs/images/` |
 
 The files copied from the NAS (`from-unas/`), the build outputs (`out/`) and `nas/settings.env` are not versioned.
 
@@ -396,6 +400,10 @@ Drive has no screen for CHAP, nor for snapshots of a LUN. This repository adds b
 2. the loader fetches `server/ext/drive.js`, which `unas-iscsid` serves behind the UniFi OS session;
 3. the script shows a panel while an iSCSI editor is open: "CHAP authentication" for a Host Group; for a LUN, the CHAP of each Host Group it is mapped to, then "Snapshots".
 
+![The panel added beside the LUN editor of Drive: CHAP of the Host Group, snapshots with their space, and their schedule](docs/images/drive-lun-extension.png)
+
+*The panel, beside the LUN editor of Drive: CHAP of the Host Group, snapshots, the space they take, and their schedule.*
+
 The panel floats above the page, beside the editor that Drive opens on the right and level with its top. It depends on the address of the editor and on its place on the page, not on the markup of one Drive version. It reads the Host Groups of a LUN when the editor opens: after a change of mapping, open the editor again. When no editor is found, or on a page too narrow for both, the panel stays in the bottom right corner and may cover the end of the editor.
 
 | Call | Role |
@@ -454,6 +462,14 @@ Drive has no screen for S3. When the [S3 server](#s3-server-optional) is set up,
 | `/drive/s3` | the buckets, with their number of objects, their size and their folder in Drive; "Create Bucket" |
 | `/drive/s3/<bucket>/` | the folders and objects of a bucket; upload, new folder, download, delete; a card with the size of the bucket and the endpoint, bucket name and access key to copy |
 | `/drive/s3/<bucket>/<folder>/` | the same, inside a folder; each part of the address is percent-encoded |
+
+![The S3 page in Drive, at /drive/s3: the list of the buckets](docs/images/drive-s3-buckets.png)
+
+*`/drive/s3`: the buckets, with the S3 entry in the rail on the left.*
+
+![The view of a bucket, with its objects and the card of the values a client needs](docs/images/drive-s3-bucket.png)
+
+*`/drive/s3/test/`: the objects of a bucket and its card. The access key is masked in this capture.*
 
 "Connection Details", in the left column, opens a panel with the state of the server, the endpoints, the key IDs and the certificate to download. The page never shows a secret key: `unas-iscsid` does not send one.
 
