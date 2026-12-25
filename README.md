@@ -50,7 +50,7 @@ UniFi OS and Drive stay as Ubiquiti ships them. The kit adds its own files besid
 | network | port 3260 (iSCSI), open once a Host Group exists |
 | with S3 | `unas-s3.service`, a certificate and key pairs, one port (9000 by default) |
 | with Kubernetes | a token, one more nginx rule, an API under `/unas-iscsi/csi/v1/` |
-| with Secrets | the subvolume `@secrets` of the pool (data of the vault), `/persistent/unas-secrets/` (OpenBao and the key of the vault), three units, two users, one more nginx rule; on request, one HTTPS port (8200 by default) |
+| with Secrets | the subvolume `@secrets` of the pool (data of the vault), `/persistent/unas-secrets/` (OpenBao and the key of the vault), five units, two users, one more nginx rule; on request, one HTTPS port (8200 by default) |
 
 ## Get started
 
