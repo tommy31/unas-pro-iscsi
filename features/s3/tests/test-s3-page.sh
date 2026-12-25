@@ -1,5 +1,5 @@
 #!/bin/bash
-# Test the API of the S3 page for real: unas-kitd, built from server/, talks to the rclone release the NAS
+# Test the API of the S3 page for real: unas-kitd, built from platform/server/, talks to the rclone release the NAS
 # ships, started with the options of features/s3/nas/units/unas-s3.service, and curl plays nginx and the page.
 # Usage, from the root of the repository (the container is disposable):
 #   docker build -q -t unas-s3-page-test -f features/s3/tests/s3-page.Dockerfile features/s3/tests
@@ -198,7 +198,7 @@ WORK=$(mktemp -d) || need "no temporary directory"
 ROOT=$WORK/root
 trap stop EXIT
 # The repository is mounted read-only: the service is built from a copy.
-cp -R "$REPO/server" "$WORK/src" || need "cannot copy $REPO/server"
+cp -R "$REPO/platform/server" "$WORK/src" || need "cannot copy $REPO/platform/server"
 (cd "$WORK/src" && go build -o "$WORK/unas-kitd" .) || need "unas-kitd does not build"
 prepare
 start

@@ -8,7 +8,7 @@ set -euo pipefail
 
 BASE=/persistent/unas-kit
 SRC=$BASE/nginx
-# Where deploy.sh puts what ui/build.js made: the override script and its mark.
+# Where deploy.sh puts what platform/ui/build.js made: the override script and its mark.
 UI=$BASE/ui
 DEST=/data/unifi-core/config/http
 REJECTED=$BASE/rejected
@@ -20,9 +20,9 @@ DRIVE_UI=/usr/share/unifi-drive/ui
 SERVICE=unas-kitd.service
 SCREENS_RULES="shared-runnable-iscsi-flag.conf shared-runnable-iscsi-api.conf"
 EXTENSION_RULE=shared-runnable-kit-override.conf
-# The script ui/build.js made. Copied next to the rules: the nginx workers serve it, and they cannot read BASE.
+# The script platform/ui/build.js made. Copied next to the rules: the nginx workers serve it, and they cannot read BASE.
 EXTENSION_OVERRIDE=unas-kit-override.js
-# The mark ui/build.js gave the script once it had checked it.
+# The mark platform/ui/build.js gave the script once it had checked it.
 EXTENSION_MARK=$EXTENSION_OVERRIDE.sha256
 KUBERNETES_RULE=shared-runnable-iscsi-csi.conf
 SECRETS_RULE=shared-runnable-secrets-api.conf
@@ -100,14 +100,14 @@ print(json.load(open(sys.argv[1], encoding="utf-8"))["manifest"]["ui"]["index"])
 read_chunk_list() { grep -o 'WEBPACK_CHUNK_DRIVE_[A-Za-z0-9@/._-]*' "$DRIVE_UI/$1" | sort -u; }
 
 # Find what the extension rule needs, before any file of nginx is touched: an override script that is
-# the one ui/build.js made, the addition module of nginx, the main script of Drive and its chunk list.
+# the one platform/ui/build.js made, the addition module of nginx, the main script of Drive and its chunk list.
 # Sets drive_script and chunk_list, or extension_problem when the extension cannot be installed.
 prepare_extension() {
     local deadline
     # The script is appended to the script of Drive: one that is cut short or changed by hand, and so
     # was never checked, could keep Drive itself from loading.
     if ! (cd "$UI" && sha256sum --status -c "$EXTENSION_MARK"); then
-        extension_problem="$UI/$EXTENSION_OVERRIDE is not the script ui/build.js made; build it and run deploy.sh again"
+        extension_problem="$UI/$EXTENSION_OVERRIDE is not the script platform/ui/build.js made; build it and run deploy.sh again"
         return 0
     fi
     if [[ "$(nginx -V 2>&1)" != *http_addition_module* ]]; then

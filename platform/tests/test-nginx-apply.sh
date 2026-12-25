@@ -167,7 +167,7 @@ run() {
 [ -r "$NAS/nginx-apply.sh" ] || { echo "ERROR: $NAS/nginx-apply.sh not found" >&2; exit 1; }
 # The interface override as deploy.sh sends it: built once, with its mark.
 BUILT=$(mktemp -d)
-node "$REPO/ui/build.js" "$BUILT" > "$BUILT/build.log" 2>&1 || { echo "ERROR: ui/build.js does not build the override: $(cat "$BUILT/build.log")" >&2; exit 1; }
+node "$REPO/platform/ui/build.js" "$BUILT" > "$BUILT/build.log" 2>&1 || { echo "ERROR: platform/ui/build.js does not build the override: $(cat "$BUILT/build.log")" >&2; exit 1; }
 
 echo "== every group accepted, volume API off"
 new_case
@@ -356,7 +356,7 @@ check "screens stay" installed $SCREENS
 # shellcheck disable=SC2086
 check "extension not installed" absent $EXTENSION
 check "nginx reloaded" reloaded
-check "state: says the script is not the built one" state_starts "extension failed $BASE/ui/$OVERRIDE is not the script ui/build.js made"
+check "state: says the script is not the built one" state_starts "extension failed $BASE/ui/$OVERRIDE is not the script platform/ui/build.js made"
 
 echo "== main script of Drive names no chunk list"
 new_case

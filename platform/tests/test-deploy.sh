@@ -36,7 +36,7 @@ new_case() {
     chmod 644 "$TREE/platform/nas/settings.env"
     printf '#!/bin/sh\n' > "$TREE/out/ui/unas-kitd"
     chmod 755 "$TREE/out/ui/unas-kitd"
-    # What ui/build.js makes: deploy.sh copies the script and its mark as they are.
+    # What platform/ui/build.js makes: deploy.sh copies the script and its mark as they are.
     echo "// override of $TREE" > "$TREE/out/ui/unas-kit-override.js"
     (cd "$TREE/out/ui" && sha256sum unas-kit-override.js > unas-kit-override.js.sha256)
     for name in target_core_mod target_core_file iscsi_target_mod; do
@@ -129,7 +129,7 @@ for piece in unas-kit-override.js unas-kit-override.js.sha256; do
     new_case
     mv "$TREE/out/ui/$piece" "$TREE/override.moved"
     run_deploy root@nas
-    check "$piece: stops, names the file and the build" failed_with "out/ui/$piece; build the interface override first: node ui/build.js"
+    check "$piece: stops, names the file and the build" failed_with "out/ui/$piece; build the interface override first: node platform/ui/build.js"
     check "$piece: ssh never called" ssh_untouched
 done
 

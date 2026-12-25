@@ -45,8 +45,8 @@ docker run --rm --platform linux/arm64 -v "$PWD/from-unas:/in:ro" -v "$PWD/out:/
 **4. Workstation: build the service and the interface override.** Both are written to `out/ui/`.
 
 ```bash
-mkdir -p out/ui && docker run --rm -v "$PWD/server:/src:ro" -v "$PWD/out/ui:/out" golang:1 sh -c 'cp -r /src /tmp/s && cd /tmp/s && CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o /out/unas-kitd .'
-docker run --rm -v "$PWD:/repo" node:22-alpine node /repo/ui/build.js
+mkdir -p out/ui && docker run --rm -v "$PWD/platform/server:/src:ro" -v "$PWD/out/ui:/out" golang:1 sh -c 'cp -r /src /tmp/s && cd /tmp/s && CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o /out/unas-kitd .'
+docker run --rm -v "$PWD:/repo" node:22-alpine node /repo/platform/ui/build.js
 ```
 
 **5. Workstation: write the settings.** The first command answers a line such as `/volume/11111111-2222-3333-4444-555555555555`: its last part is the pool identifier. Set `POOL_UUID` to it in `platform/nas/settings.env`.
