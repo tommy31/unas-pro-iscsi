@@ -585,4 +585,12 @@ Object.assign(MODULES, {
     const MenuItem = (props) => host("button", { "data-color": props.color, onClick: props.onClick }, props.children);
     module.exports = { A: React.memo(MenuItem) };
   },
+  90139: function (module) {
+    // The side panel of Drive: displayName:"SidePanel__StyledSidePanel". The stand-in draws it only while it is in.
+    const SidePanel = (props) => (props.in ? host("aside", { "data-side": "panel", "aria-label": "Side panel" },
+      host("h2", null, props.header), host("button", { "aria-label": "Close", onClick: props.onClose }), props.children) : null);
+    const Panel = React.memo(SidePanel);
+    Panel.Footer = (props) => host("footer", null, props.children);
+    module.exports = { A: Panel };
+  },
 });

@@ -109,6 +109,9 @@ kit.define("pages/s3/DriveParts", function (drive) {
     // Dialogs.
     // { isOpen, title, size, onRequestClose, actions: [{ text, variant, disabled, onClick }] } around its content
     Modal: named("Modal"),
+    // The panel that slides in from the right of a list of Drive, as the panel of a LUN does:
+    // { in, onClose, header } around its cards. SidePanel.Footer, drawn inside it, holds its buttons.
+    SidePanel: marked("the side panel of Drive", 'displayName:"SidePanel__StyledSidePanel"'),
     // The removal dialog of Drive: a button that opens a confirmation whose own button waits.
     // { buttonText, buttonColor, countSeconds, title, body, confirmText, isDisabledConfirm, onConfirm, onCancel }
     // Drive holds its source file twice, once alone and once inside a large module that must not

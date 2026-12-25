@@ -1,5 +1,5 @@
-// Tests of pages/s3/BucketList.js, pages/s3/NameDialog.js and pages/s3/Usage.js: the list of the
-// buckets, its search, and the dialog that creates a bucket.
+// Tests of pages/s3/BucketList.js, pages/s3/ConnectionDetails.js and pages/s3/Usage.js: the list of the
+// buckets, its search, and the side panels that create a bucket and tell how to reach the server.
 // Usage: see tests/stand-ins.js.
 "use strict";
 
@@ -28,9 +28,21 @@ function lines(renderer) {
   return tags(renderer, "tr").map(drawnText);
 }
 
-// Returns the field of the open dialog.
+// Returns the side panels that are in: the stand-in draws a panel only while it is.
+function panels(renderer) {
+  return tags(renderer, "aside").filter((node) => node.props["data-side"] === "panel");
+}
+
+// Returns the side panel that is in.
+function panel(renderer) {
+  const found = panels(renderer);
+  assert.equal(found.length, 1, "one side panel is in");
+  return found[0];
+}
+
+// Returns the field of the side panel that is in.
 function field(renderer) {
-  return tags(renderer, "dialog")[0].findByType("input");
+  return panel(renderer).findByType("input");
 }
 
 test("the buckets are listed with their objects, their size and their date, under the state of the server", async () => {
@@ -86,14 +98,16 @@ test("a row opens its bucket", async () => {
   assert.equal(router.pathname, "/s3/backups/");
 });
 
-test("\"Create Bucket\" asks a name, refuses a bad one, creates the bucket and opens it", async () => {
+test("\"Create Bucket\" opens a side panel that asks a name, refuses a bad one, creates the bucket and opens it", async () => {
   const { renderer, server } = await openS3("/s3", running({ "POST ext/s3/buckets": ok({ name: "new-bucket" }) }));
+  assert.equal(panels(renderer).length, 0);
   await press(one(renderer, "button", "Create Bucket"));
-  const dialog = tags(renderer, "dialog")[0];
-  assert.match(drawnText(dialog), /^Create Bucket A bucket is a new folder in "Documents\/buckets" of Drive\. Bucket Name Cancel Create$/);
+  assert.equal(drawnText(panel(renderer)), "Create Bucket Name* A bucket is a new folder in \"Documents/buckets\" of Drive. Cancel Create");
+  assert.equal(tags(renderer, "dialog").length, 0);
+  assert.deepEqual(panel(renderer).findAllByType("button").map((button) => button.props["data-variant"] || button.props["aria-label"]), ["Close", "tertiary", "primary"]);
   assert.equal(one(renderer, "button", "Create").props.disabled, true);
   await type(field(renderer), "Bad Name");
-  assert.match(drawnText(dialog), /3 to 63 lower-case letters, digits or dashes; a letter or a digit first and last/);
+  assert.equal(drawnText(panel(renderer)), "Create Bucket Name* 3 to 63 lower-case letters, digits or dashes; a letter or a digit first and last Cancel Create");
   assert.deepEqual([field(renderer).props["aria-invalid"], one(renderer, "button", "Create").props.disabled], [true, true]);
   await type(field(renderer), "new-bucket");
   assert.deepEqual([field(renderer).props["aria-invalid"], one(renderer, "button", "Create").props.disabled], [false, false]);
@@ -102,16 +116,28 @@ test("\"Create Bucket\" asks a name, refuses a bad one, creates the bucket and o
   assert.equal(router.pathname, "/s3/new-bucket/");
 });
 
-test("a bucket the server refuses stays in the dialog with the reason, and \"Cancel\" closes the dialog", async () => {
+test("a bucket the server refuses stays in the panel with the reason, and \"Cancel\" or the cross closes the panel", async () => {
   const { renderer } = await openS3("/s3", running({ "POST ext/s3/buckets": refused(409, "the bucket exists") }));
   await press(one(renderer, "button", "Create Bucket"));
   await type(field(renderer), "photos");
   await press(one(renderer, "button", "Create"));
-  assert.match(drawnText(tags(renderer, "dialog")[0]), /the bucket exists/);
+  assert.match(drawnText(panel(renderer)), /the bucket exists Cancel Create$/);
   assert.equal(one(renderer, "button", "Create").props.disabled, false);
   assert.equal(router.pathname, "/s3");
   await press(one(renderer, "button", "Cancel"));
-  assert.equal(tags(renderer, "dialog").length, 0);
+  assert.equal(panels(renderer).length, 0);
+  // A panel opened again starts empty: neither the name nor the refusal of the last one stays.
+  await press(one(renderer, "button", "Create Bucket"));
+  assert.equal(field(renderer).props.value, "");
+  assert.doesNotMatch(drawnText(panel(renderer)), /the bucket exists/);
+  await press(one(renderer, "button", "Close"));
+  assert.equal(panels(renderer).length, 0);
+});
+
+test("the link of a server without a bucket opens the panel \"Create Bucket\"", async () => {
+  const { renderer } = await openS3("/s3", running({ "ext/s3/buckets": ok({ buckets: [] }) }));
+  await press(link(renderer, "Create a bucket"));
+  assert.match(drawnText(panel(renderer)), /^Create Bucket Name\* /);
 });
 
 test("the radio of a bucket opens it, and \"Clear Filters\" works once there is a filter", async () => {
@@ -132,16 +158,28 @@ test("\"Refresh\" reads the state of the server and its buckets again", async ()
   assert.deepEqual(server.asked.slice(before).map((address) => address.split("/ext/")[1]).sort(), ["s3/buckets", "s3/status"]);
 });
 
-test("\"Connection Details\" tells a client how to reach the server, and never a secret", async () => {
+test("\"Connection Details\" opens a side panel that tells a client how to reach the server, and never a secret", async () => {
   const { renderer } = await openS3("/s3", running());
   await press(link(renderer, "Connection Details"));
-  const text = drawnText(tags(renderer, "dialog")[0]);
+  const text = drawnText(panel(renderer));
+  assert.equal(tags(renderer, "dialog").length, 0);
   assert.match(text, /^Connection Details State Running Folder of the Buckets Documents\/buckets in Drive: each folder in it is a bucket Endpoint https:/);
   assert.match(text, /Access Key ID \S+ Secret Access Key Kept on the NAS in \/persistent\/unas-iscsi\/s3\/auth\.env/);
   assert.match(text, /Download Certificate AWS CLI Example export AWS_ACCESS_KEY_ID='\S+' AWS_SECRET_ACCESS_KEY='<secret access key>'/);
+  assert.deepEqual(panel(renderer).findAllByType("button").map((button) => button.props["aria-label"]),
+    ["Close", "Copy Endpoint", "Copy Endpoint", "Copy Access Key ID", "Copy Example"]);
   await press(one(renderer, "button", "Close"));
-  assert.equal(tags(renderer, "dialog").length, 0);
+  assert.equal(panels(renderer).length, 0);
   const stopped = await openS3("/s3", { "ext/s3/status": ok({ state: "not_installed", detail: "no certificate", share: "Documents", folder: "buckets" }) });
   await press(link(stopped.renderer, "Connection Details"));
-  assert.equal(drawnText(tags(stopped.renderer, "dialog")[0]), "Connection Details State Not Installed Folder of the Buckets Documents/buckets in Drive: each folder in it is a bucket Cause no certificate Close");
+  assert.equal(drawnText(panel(stopped.renderer)), "Connection Details State Not Installed Folder of the Buckets Documents/buckets in Drive: each folder in it is a bucket Cause no certificate");
+});
+
+test("one side panel is in at a time: \"Create Bucket\" takes the place of \"Connection Details\"", async () => {
+  const { renderer } = await openS3("/s3", running());
+  await press(link(renderer, "Connection Details"));
+  await press(one(renderer, "button", "Create Bucket"));
+  assert.match(drawnText(panel(renderer)), /^Create Bucket Name\* /);
+  await press(link(renderer, "Connection Details"));
+  assert.match(drawnText(panel(renderer)), /^Connection Details State Running /);
 });
