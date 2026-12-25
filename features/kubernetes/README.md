@@ -1,42 +1,22 @@
 # Kubernetes volumes
 
-Volumes for Kubernetes on the iSCSI of a UNAS Pro: an API of `unas-iscsid` that creates one LUN and one target per volume, a CSI driver that uses it, and the Helm chart of the driver. Optional, off by default. Status: alpha. Paths are given from the root of the repository.
+A PersistentVolumeClaim that gives a LUN on the iSCSI of a UNAS Pro. Optional, off by default. Status: alpha. It needs the kit and [iSCSI](../iscsi/README.md) installed first: see [docs/installation.md](../../docs/installation.md).
 
-It needs the platform and [iSCSI](../iscsi/README.md) installed first: see [docs/installation.md](../../docs/installation.md).
+## What it does
 
-## Volume API for Kubernetes (optional, off by default)
+- **Volume API.** `unas-iscsid` creates one LUN and one iSCSI target per volume, without a UniFi OS session, for callers that hold a token. A volume appears in Drive like any LUN.
+- **CSI driver** `iscsi.csi.unas.lan`. Its controller asks the NAS for the volume and allows one node at a time on it. Its node plugin opens the iSCSI session with the `iscsiadm` of the host, formats a blank disk and mounts it.
+- **Helm chart.** Controller, node plugin, `CSIDriver` and a `StorageClass` named `unas-iscsi`, which is never the default class.
 
-`unas-iscsid` can also serve an API that creates and deletes volumes without a UniFi OS session, for a Kubernetes CSI driver. It is off unless the service is started with `-csi-listen`, and `install.sh` never turns it on. The driver is in `features/kubernetes/driver/` and its Helm chart in `features/kubernetes/chart/`: the [README of the chart](chart/README.md) covers the Kubernetes side.
+## How to use it
 
-A volume is an image file in the LUN directory, its LIO storage object, and a target of its own that exports it as LUN 0. The API shares the lock of the Drive API, so the two never change LIO at the same time. A volume appears in the Drive screens like any LUN, with a Host Group of its name.
+### 1. NAS: enable the volume API
 
-| Call | Effect |
-|---|---|
-| `GET /csi/v1/volumes/{name}` | size, target IQN, LUN number, allowed hosts, connected hosts |
-| `PUT /csi/v1/volumes/{name}` | create the volume, `{"sizeBytes", "thick", "writeCache"}`. The same call again completes a volume that a failure left half-made; another size is refused |
-| `DELETE /csi/v1/volumes/{name}` | delete the target, the storage object and the image. Refused while a host is connected, and while the volume has snapshots |
-| `PUT`, `DELETE /csi/v1/volumes/{name}/initiators/{iqn}` | allow one more host on the volume, or stop allowing it, which closes its session |
-
-### What protects the volume API
-
-- Every call carries `Authorization: Bearer <token>`. The token is read from a file that must be readable by its owner only, and holds 32 to 512 characters.
-- The API only reaches objects named `pvc-` followed by 1 to 59 lower-case letters, digits or dashes. It cannot read, change or delete what was created in Drive.
-- It listens on a loopback address only, on a listener that serves nothing else. nginx publishes it under `/unas-iscsi/csi/v1/`, with `features/kubernetes/nas/nginx/shared-runnable-iscsi-csi.conf`.
-- Every change is recorded like the changes made from Drive.
-
-**Warning.** Whoever holds the token creates and deletes volumes from the network, without a UniFi OS account. The targets of the volumes have no CHAP: a host of the network that takes the IQN of an allowed node can attach the volume. LIO accepts several hosts on one volume: keeping a volume on one node at a time is the job of the driver.
-
-### Enable the volume API by hand
-
-Run as root on the NAS.
-
-**1. The token**
+As root on the NAS. Create the token:
 
 ```bash
 umask 077 && openssl rand -hex 32 > /persistent/unas-iscsi/csi-token
 ```
-
-**2. The two options of the service**
 
 Create `/etc/systemd/system/unas-iscsid.service.d/10-csi.conf`. It repeats the command of `unas-iscsid.service`, with the pool identifier of the NAS, and adds the last two lines:
 
@@ -54,50 +34,104 @@ ExecStart=/persistent/unas-iscsi/ui/unas-iscsid \
     -csi-token-file /persistent/unas-iscsi/csi-token
 ```
 
+Restart the service, publish the API, and check that a call without the token answers `401`:
+
 ```bash
 systemctl daemon-reload && systemctl restart unas-iscsid
-```
-
-**3. The nginx rule**
-
-```bash
 install -m 0644 /persistent/unas-iscsi/nginx/shared-runnable-iscsi-csi.conf /data/unifi-core/config/http/ && nginx -t && nginx -s reload
-```
-
-A call without the token must then be refused:
-
-```bash
 curl -sk -o /dev/null -w '%{http_code}\n' https://127.0.0.1/unas-iscsi/csi/v1/volumes/pvc-check
 ```
 
+### 2. Cluster: prepare
+
+Each node needs `iscsid` and `iscsiadm`. The defaults of the chart are those of Talos with the `iscsi-tools` extension.
+
+```bash
+# A namespace that accepts privileged pods
+kubectl create namespace unas-csi
+kubectl label namespace unas-csi pod-security.kubernetes.io/enforce=privileged
+
+# The token of the NAS and its certificate, which is self-signed for the name unifi.local
+openssl s_client -connect 192.168.1.106:443 -servername unifi.local </dev/null 2>/dev/null | openssl x509 -outform PEM > ca.crt
+kubectl -n unas-csi create secret generic unas-csi --from-file=token=./token --from-file=ca.crt=./ca.crt
+
+# The image of the driver: none is published, build it and push it to a registry the cluster can read
+docker build --platform linux/amd64 --build-arg VERSION=0.1.0 -t ghcr.io/tommy31/unas-csi-driver-iscsi:0.1.0 features/kubernetes/driver/
 ```
-401
+
+### 3. Cluster: install the chart
+
+```bash
+helm upgrade --install unas-csi-driver-iscsi features/kubernetes/chart \
+  --namespace unas-csi \
+  --set nas.url=https://192.168.1.106/unas-iscsi/csi/v1 \
+  --set nas.existingSecret=unas-csi \
+  --set storageClass.portal=192.168.1.106:3260
 ```
 
-What this activation does not do:
+These three values have no default. Every value is described in [`chart/values.yaml`](chart/values.yaml); the ones most often changed:
 
-- `nginx.service` empties its rules directory each time it starts, and `nginx-apply.sh` does not put this rule back: after a restart of nginx or of the NAS, do step 3 again.
-- `/etc` is expected to be reset by a firmware update: do step 2 again.
-- `uninstall.sh` removes the rule and the token, not the file of step 2. Remove that file before a new installation: with it and without the token, the service does not start.
+| Value | Default | Role |
+|---|---|---|
+| `image.repository`, `image.tag` | `ghcr.io/tommy31/unas-csi-driver-iscsi`, version of the chart | image of the driver |
+| `nas.tlsServerName` | `unifi.local` | name expected in the certificate of the NAS |
+| `node.iscsiadmPath` | `/usr/local/sbin/iscsiadm` | `iscsiadm` of the host |
+| `node.tolerations` | `[]` | empty: the plugin does not run on the control-plane nodes |
+| `storageClass.reclaimPolicy` | `Retain` | `Delete` erases the LUN with its claim |
+| `storageClass.provisioning` | `thin` | `thin`: sparse file; `thick`: allocated file |
+| `storageClass.fsType` | `ext4` | `ext4` or `xfs` |
 
-To close the API: remove the rule from `/data/unifi-core/config/http/` and reload nginx, then move the file of step 2 away and run `systemctl daemon-reload && systemctl restart unas-iscsid`.
+### 4. Claim a volume
 
-## Files
+```yaml
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: data
+spec:
+  accessModes: ["ReadWriteOnce"]
+  storageClassName: unas-iscsi
+  resources:
+    requests:
+      storage: 10Gi
+```
 
-| Path, under `features/kubernetes/` | Role |
+## Warnings and recommendations
+
+Security:
+
+- Whoever holds the token creates and deletes volumes from the network, without a UniFi OS account. The API only reaches objects named `pvc-…`: it cannot touch what was created in Drive.
+- The targets of the volumes have no CHAP: a host of the network that takes the IQN of an allowed node can attach the volume. Keep iSCSI on a trusted network.
+- The node plugin runs privileged, with the root of the host mounted.
+
+Data:
+
+- With `reclaimPolicy: Delete`, deleting a claim erases the image file of the LUN, with no recycle bin. The default is `Retain`.
+- The NAS accepts several hosts on one target: only the driver keeps a volume on one node at a time.
+- A node that stops abruptly keeps its permission on the NAS until Kubernetes detaches the volume. The pod restarts elsewhere only after that.
+- The address of the NAS is written in each PersistentVolume: changing it makes the existing volumes unreachable.
+
+Limits:
+
+- `ReadWriteOnce` and filesystem only. No expansion, no snapshot, no clone.
+- A volume carries no topology: keep the pods on the nodes that run the plugin.
+- The rule of step 1 is not put back after a restart of nginx or of the NAS: install it again. After a firmware update, redo step 1.
+- `uninstall.sh` removes the rule and the token, not `10-csi.conf`. Remove that file before a new installation: with it and without the token, the service does not start.
+- The certificate `ca.crt` is read when the controller starts: restart its `Deployment` after changing it.
+- Next to another iSCSI driver, such as `synology-csi`: the two share the `iscsid` of each node. This driver only opens and closes its own sessions. Its health port (`node.livenessPort`, 29761) must be free on the loopback of each node.
+
+## Reference
+
+Volume API, under `https://<NAS>/unas-iscsi/csi/v1/`, with `Authorization: Bearer <token>`:
+
+| Route | Methods |
 |---|---|
-| `nas/nginx/shared-runnable-iscsi-csi.conf` | nginx rule that publishes the volume API; not applied by the installation |
-| `driver/` | `unas-csi-driver-iscsi`, the CSI driver, in Go |
-| `chart/` | Helm chart of the driver, with [its own README](chart/README.md) |
-| `examples/test-iscsi.yaml` | example of a static iSCSI volume, without the driver: a pod writes to it and reads it back |
+| `volumes/{name}` | `GET`; `PUT` with `{"sizeBytes", "thick", "writeCache"}`, safe to repeat; `DELETE`, refused while a host is connected or the volume has snapshots |
+| `volumes/{name}/initiators/{iqn}` | `PUT` allows one more host; `DELETE` stops allowing it and closes its session |
 
-The volume API is part of `unas-iscsid`, in `server/csi.go`.
+`examples/test-iscsi.yaml` is a static iSCSI volume without the driver, with a pod that writes to it and reads it back.
 
-## Tests
-
-All tests run in disposable containers, from the root of the repository.
-
-CSI driver and its chart:
+Tests, in disposable containers, from the root of the repository:
 
 ```bash
 docker run --rm -v "$PWD/features/kubernetes/driver:/src:ro" golang:1 sh -c 'cp -r /src /tmp/s && cd /tmp/s && go vet ./... && go test -cover ./...'
