@@ -25,6 +25,9 @@ EXTENSION_OVERRIDE=unas-kit-override.js
 # The mark ui/build.js gave the script once it had checked it.
 EXTENSION_MARK=$EXTENSION_OVERRIDE.sha256
 KUBERNETES_RULE=shared-runnable-iscsi-csi.conf
+SECRETS_RULE=shared-runnable-secrets-api.conf
+# The unit secrets-install.sh installs: the rule of the Secrets API is published only with it.
+SECRETS_UNIT=/etc/systemd/system/unas-secretsd.service
 # Our rules proxy to the Drive upstream: they are only valid once unifi-core has written these.
 NEEDED="shared-runnable-drive.conf upstream-drive_api_backend.conf"
 WAIT_SECONDS=300
@@ -193,11 +196,25 @@ apply_kubernetes() {
     fi
 }
 
+# The Secrets API of the Secrets page of Drive: published only while its service is installed.
+apply_secrets() {
+    if [ ! -e "$SECRETS_UNIT" ]; then
+        record secrets off
+        return 0
+    fi
+    install -m 0644 "$SRC/$SECRETS_RULE" "$DEST/$SECRETS_RULE"
+    if accepted "$SECRETS_RULE"; then
+        record secrets active
+    else
+        record secrets refused "moved to $REJECTED"
+    fi
+}
+
 [ "$(id -u)" -eq 0 ] || fail "must run as root"
 for tool in nginx python3 sha256sum systemctl; do
     command -v "$tool" >/dev/null || fail "$tool not found"
 done
-for name in $SCREENS_RULES $EXTENSION_RULE $KUBERNETES_RULE; do
+for name in $SCREENS_RULES $EXTENSION_RULE $KUBERNETES_RULE $SECRETS_RULE; do
     [ -r "$SRC/$name" ] || fail "missing $SRC/$name; copy the nginx rules again"
 done
 for name in $EXTENSION_OVERRIDE $EXTENSION_MARK; do
@@ -214,12 +231,13 @@ done
 prepare_extension
 
 # Each group is judged on what this run installs: nothing of an earlier run stays in the way.
-for name in $SCREENS_RULES $EXTENSION_RULE $EXTENSION_OVERRIDE $KUBERNETES_RULE; do
+for name in $SCREENS_RULES $EXTENSION_RULE $EXTENSION_OVERRIDE $KUBERNETES_RULE $SECRETS_RULE; do
     rm -f -- "$DEST/$name"
 done
 apply_screens
 apply_extension
 apply_kubernetes
+apply_secrets
 nginx -s reload
 printf '%s' "$report" > "$STATE.new"
 mv "$STATE.new" "$STATE"
