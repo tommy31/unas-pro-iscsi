@@ -1,0 +1,14 @@
+apiVersion: storage.k8s.io/v1
+kind: CSIDriver
+metadata:
+  name: {{ include "unas-csi.driverName" . }}
+  labels:
+    {{- include "unas-csi.labels" . | nindent 4 }}
+spec:
+  # A volume is attached by allowing the initiator of the node on the NAS:
+  # the external-attacher must run before the kubelet stages the volume.
+  attachRequired: true
+  podInfoOnMount: false
+  fsGroupPolicy: File
+  volumeLifecycleModes:
+    - Persistent

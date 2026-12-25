@@ -1,0 +1,132 @@
+# Values of unas-csi-driver-iscsi. Three of them have no default and must be
+# set: nas.url, nas.existingSecret and storageClass.portal.
+
+nameOverride: ""
+fullnameOverride: ""
+
+# Image of the driver, used by the controller and by the node plugin.
+image:
+  repository: ghcr.io/tommy31/unas-csi-driver-iscsi
+  # Defaults to the appVersion of the chart.
+  tag: ""
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+
+# Where the controller reaches unas-iscsid, and with which credentials.
+nas:
+  # Volume API of the NAS, over https. Example: https://192.168.1.106/unas-iscsi/csi/v1
+  url: ""
+  # Name expected in the certificate of the NAS. UniFi OS serves a certificate
+  # for unifi.local whatever the address it is reached at.
+  tlsServerName: unifi.local
+  # Existing Secret, in the namespace of the release, with two keys:
+  #   token   the bearer token of unas-iscsid
+  #   ca.crt  the PEM certificate that signs the certificate of the NAS
+  # The chart never creates this Secret.
+  existingSecret: ""
+
+# Directory of the kubelet on the nodes.
+kubeletDir: /var/lib/kubelet
+
+controller:
+  replicas: 1
+  # Timeout of the calls of the sidecars to the driver. The NAS may take up to a
+  # minute to create a volume.
+  timeout: 120s
+  priorityClassName: system-cluster-critical
+  resources:
+    requests:
+      cpu: 10m
+      memory: 32Mi
+    limits:
+      cpu: 200m
+      memory: 128Mi
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+  podAnnotations: {}
+
+node:
+  # Where the root of the host is mounted in the plugin, and where the host
+  # keeps iscsiadm and its initiator name. The defaults are those of Talos with
+  # the iscsi-tools extension.
+  chrootDir: /host
+  iscsiadmPath: /usr/local/sbin/iscsiadm
+  initiatorNameFile: /etc/iscsi/initiatorname.iscsi
+  # Port of the health endpoint. The plugin shares the network of the host: the
+  # port is bound on the loopback of every node and must be free there.
+  livenessPort: 29761
+  priorityClassName: system-node-critical
+  resources:
+    requests:
+      cpu: 10m
+      memory: 32Mi
+    limits:
+      cpu: 500m
+      memory: 256Mi
+  nodeSelector: {}
+  # Restricts the nodes that run the plugin, for instance to roll it out on one
+  # node first. A pod that uses a volume only starts on a node that runs it.
+  affinity: {}
+  # Empty: the plugin runs where pods without toleration run. Add the
+  # control-plane toleration to mount volumes there too.
+  tolerations: []
+  podAnnotations: {}
+
+# Sidecars of kubernetes-csi, pinned by tag.
+sidecars:
+  provisioner:
+    image: registry.k8s.io/sig-storage/csi-provisioner:v6.4.1
+    resources:
+      requests:
+        cpu: 10m
+        memory: 32Mi
+      limits:
+        cpu: 200m
+        memory: 128Mi
+  attacher:
+    image: registry.k8s.io/sig-storage/csi-attacher:v4.13.1
+    resources:
+      requests:
+        cpu: 10m
+        memory: 32Mi
+      limits:
+        cpu: 200m
+        memory: 128Mi
+  livenessProbe:
+    image: registry.k8s.io/sig-storage/livenessprobe:v2.19.0
+    resources:
+      requests:
+        cpu: 5m
+        memory: 16Mi
+      limits:
+        cpu: 100m
+        memory: 64Mi
+  nodeDriverRegistrar:
+    image: registry.k8s.io/sig-storage/csi-node-driver-registrar:v2.17.0
+    resources:
+      requests:
+        cpu: 5m
+        memory: 16Mi
+      limits:
+        cpu: 100m
+        memory: 64Mi
+
+storageClass:
+  create: true
+  name: unas-iscsi
+  # Retain: deleting a claim keeps the LUN on the NAS. With Delete, the image
+  # file is erased for good: the NAS has no recycle bin.
+  reclaimPolicy: Retain
+  volumeBindingMode: Immediate
+  # iSCSI portal of the NAS as the nodes reach it: an IPv4 address and a port.
+  # Example: 192.168.1.106:3260
+  portal: ""
+  # thin: sparse image file. thick: fully allocated image file.
+  provisioning: thin
+  # true trades safety for speed: a write is acknowledged before it is on disk.
+  writeCache: false
+  # ext4 or xfs.
+  fsType: ext4
+  mountOptions: []

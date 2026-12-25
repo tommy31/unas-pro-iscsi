@@ -1,0 +1,26 @@
+{{- if .Values.storageClass.create }}
+{{- include "unas-csi.validate" . }}
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: {{ .Values.storageClass.name }}
+  labels:
+    {{- include "unas-csi.labels" . | nindent 4 }}
+  annotations:
+    # Never the default class: a claim must ask for the NAS by name.
+    storageclass.kubernetes.io/is-default-class: "false"
+provisioner: {{ include "unas-csi.driverName" . }}
+reclaimPolicy: {{ .Values.storageClass.reclaimPolicy }}
+volumeBindingMode: {{ .Values.storageClass.volumeBindingMode }}
+# The size of a LUN is fixed when unas-iscsid creates it.
+allowVolumeExpansion: false
+{{- with .Values.storageClass.mountOptions }}
+mountOptions:
+  {{- toYaml . | nindent 2 }}
+{{- end }}
+parameters:
+  portal: {{ .Values.storageClass.portal | quote }}
+  provisioning: {{ .Values.storageClass.provisioning | quote }}
+  writeCache: {{ .Values.storageClass.writeCache | quote }}
+  csi.storage.k8s.io/fstype: {{ .Values.storageClass.fsType | quote }}
+{{- end }}
