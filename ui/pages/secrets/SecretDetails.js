@@ -1,9 +1,10 @@
-// Piece of the secrets page: the side panel of one secret, while it is the only row checked.
-// Address: /drive/secrets, at the right of the table.
-// Screen of Drive it follows: the side panel of a file checked in a shared drive (pages/s3/ItemDetails.js).
-// Draws: a card with the name (and its copy button), the version, the creation and the last change; the
-// value, in its frame, or the button "Show value"; "Edit" and "Delete Secret" in red; a card "Versions"
-// with each version and its date.
+// Piece of the secrets page: what the side panel shows of one secret, while its row is open.
+// Address: /drive/secrets, in the panel that slides in from the right.
+// Screen of Drive it follows: the panel of a LUN, /drive/iscsi/luns/<id> (source file of Drive: EditLunPanel).
+// Draws: a card with the name (and its copy button), the version, the creation and the last change, the
+// value (a link "Show", then the frame of the secrets service) and the link "Edit"; a card "Versions" with
+// each version and its date; and a card with "Delete Secret" in red (pages/secrets/Removal.js).
+// Drawn with: the panel card, the property list and the link of Drive.
 // Reads: POST describe {name}: the versions, never a value.
 // Used by: pages/secrets/SecretsBrowser.js.
 kit.define("pages/secrets/SecretDetails", function (drive) {
@@ -14,16 +15,26 @@ kit.define("pages/secrets/SecretDetails", function (drive) {
   var paths = drive.use("pages/secrets/Paths");
   var api = drive.use("pages/secrets/SecretsApi");
   var ValueFrame = drive.use("pages/secrets/ValueFrame");
+  var Removal = drive.use("pages/secrets/Removal");
   var CopyButton = drive.use("pages/s3/CopyButton");
+  // The cards of the panel, one under the other, as the panel of a LUN spaces its own.
+  var STACK = { display: "flex", flexDirection: "column", gap: "16px" };
+  // The place of the line the frame draws, as far under the last line as the lines are from each other.
+  var VALUE = { marginTop: "8px" };
+  // The place of a link under the lines of a card, as "Create Host Group" in the panel of a LUN.
+  var ACTION = { marginTop: "6px" };
 
-  // Writes the lines of the secret: its name, which can be copied, its version and its dates.
-  function linesOf(name, info) {
-    return [
-      { label: "Name", value: create(files.Value, null, name, create(CopyButton, { what: "Name", text: name })) },
+  // Writes the lines of the secret: its name, which can be copied, its version and its dates; and the
+  // line of its value with the link that asks for it, until the frame of the service shows that line itself.
+  function linesOf(props, info) {
+    var lines = [
+      { label: "Name", value: create(files.Value, null, props.name, create(CopyButton, { what: "Name", text: props.name })) },
       { label: "Version", value: String(info.version) },
       { label: "Created", value: paths.formatMoment(info.created) },
       { label: "Updated", value: paths.formatMoment(info.updated) },
     ];
+    if (!props.viewing) lines.push({ label: "Value", value: create(parts.Link, { onClick: props.onShow }, "Show") });
+    return lines;
   }
 
   // Writes one line for each version of the secret, with its date and what became of it.
@@ -34,30 +45,23 @@ kit.define("pages/secrets/SecretDetails", function (drive) {
     });
   }
 
-  // Draws the value: the frame of the view when it is on the page, or the button that asks for one.
-  function valueOf(props) {
-    if (props.viewing) return create(ValueFrame, { frame: props.viewing, frameRef: props.frameRef });
-    return create(parts.Button, { variant: "secondary", size: "small", onClick: props.onShow }, "Show value");
-  }
-
-  // Draws the panel of the secret: { name, version, viewing, frameRef, onShow(), onEdit(), onRemove() }.
+  // Draws the panel of the secret: { name, version, viewing, frameRef, onShow(), onEdit(), onDeleted(), onFailed(error) }.
   // version changes when the vault changed, so the panel reads the secret again.
   return function SecretDetails(props) {
     var read = drive.useLoad(function () { return api.send("POST", "describe", { name: props.name }); }, props.name + "|" + props.version);
     React.useEffect(function () {
       if (read.failed) drive.report("secret not read", new Error(read.failed));
     }, [read.failed]);
-    if (read.failed) return create(parts.SidebarCard, { "data-unas-kit": drive.id }, create(parts.Alert, { type: "warning", text: "The secret is not read: " + read.failed }));
-    if (!read.value) return create(parts.SidebarCard, { "data-unas-kit": drive.id }, create(parts.Loading, null));
+    if (read.failed) return create("div", { "data-unas-kit": drive.id }, create(parts.Alert, { type: "warning", text: "The secret is not read: " + read.failed }));
+    if (!read.value) return create("div", { "data-unas-kit": drive.id }, create(parts.Loading, null));
     var info = read.value;
-    return create(React.Fragment, null,
-      create(parts.SidebarCard, { "data-unas-kit": drive.id },
-        create(parts.Properties, { valueColor: "secondary", properties: linesOf(props.name, info) }),
-        valueOf(props),
-        create(parts.Actions, null,
-          create(parts.ActionLink, { onClick: props.onEdit }, "Edit"),
-          create(parts.ActionLink, { variant: "destructive", onClick: props.onRemove }, "Delete Secret"))),
-      create(parts.SidebarCard, { header: "Versions", isCollapsible: true, defaultIsOpen: true },
-        create(parts.Properties, { valueColor: "secondary", properties: versionLines(info) })));
+    return create("div", { "data-unas-kit": drive.id, style: STACK },
+      create(parts.Card, null,
+        create(parts.Properties, { valueColor: "secondary", properties: linesOf(props, info) }),
+        props.viewing ? create("div", { style: VALUE }, create(ValueFrame, { frame: props.viewing, frameRef: props.frameRef })) : null,
+        create("div", { style: ACTION }, create(parts.Link, { fontSize: "medium", onClick: props.onEdit }, "Edit"))),
+      create(parts.Card, { header: "Versions", isCollapsible: true, defaultIsOpen: true },
+        create(parts.Properties, { valueColor: "secondary", properties: versionLines(info) })),
+      create(parts.Card, null, create(Removal, { name: props.name, onDeleted: props.onDeleted, onFailed: props.onFailed })));
   };
 });

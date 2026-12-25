@@ -1,7 +1,7 @@
 // Piece of the secrets page: the frame in which the secrets service shows a value, or holds the field of a value to edit.
 // The only place a value is drawn: the page itself never asks for one, and the frame runs in a sandbox
 // without the page's origin. Its height is the one the frame asks for (pages/secrets/FrameSession.js).
-// Used by: pages/secrets/SecretDetails.js (the values of a secret), pages/secrets/SecretsBrowser.js (the editor).
+// Used by: pages/secrets/SecretDetails.js (the line of the value of a secret), pages/secrets/SecretEditor.js (the value field).
 kit.define("pages/secrets/ValueFrame", function (drive) {
   var create = drive.create;
 

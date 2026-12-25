@@ -1,61 +1,29 @@
-// Piece of the secrets page: the confirmation of a deletion. Its button waits five seconds, then deletes
-// each secret once, one after the other, and stops at the first that fails.
-// Address: /drive/secrets.
-// Screen of Drive it follows: the confirmation of the deletions of a shared drive (pages/s3/DeleteSelected.js).
-// Draws: a dialog with the question and what it deletes, "Cancel", and "Delete" in red, which counts down.
-// Writes: POST delete {name}, once per secret. Never a value.
-// Used by: pages/secrets/SecretsBrowser.js (the row menu, "Delete Secret", "Delete Selected").
+// Piece of the secrets page: the deletion of the secret whose panel is open. "Delete Secret" opens a
+// confirmation whose button waits five seconds, then deletes the secret once.
+// Address: /drive/secrets, in the last card of the panel of a secret.
+// Screen of Drive it follows: "Remove LUN" in the panel of a LUN (source file of Drive: EditLunPanel), as
+// "Delete Bucket" does (pages/s3/BucketDetails.js).
+// Draws: "Delete Secret" in red, and the confirmation it opens: the question, what goes, "Cancel" and "Delete".
+// Drawn with: the removal dialog of Drive.
+// Writes: POST delete {name}, once. Never a value.
+// Used by: pages/secrets/SecretDetails.js.
 kit.define("pages/secrets/Removal", function (drive) {
-  var React = drive.React;
   var create = drive.create;
   var parts = drive.use("pages/s3/DriveParts");
   var api = drive.use("pages/secrets/SecretsApi");
   // How long the button that deletes waits before it can be pressed, in seconds.
   var WAIT = 5;
 
-  // Writes the question of the dialog, for one secret or for several.
-  function titleOf(names) {
-    return names.length === 1 ? "Delete \"" + names[0] + "\"?" : "Delete the " + names.length + " secrets checked?";
-  }
-
-  // Writes what the dialog warns of: the secrets go with every version they hold.
-  function bodyOf(names) {
-    if (names.length === 1) return "It deletes the secret " + names[0] + " and all its versions in the vault. This page cannot bring it back.";
-    return "It deletes " + names.length + " secrets and all their versions in the vault. This page cannot bring them back.";
-  }
-
-  // Deletes each name once, then tells how it went: a failure names the number of secrets already gone.
-  function run(props) {
-    var deleted = 0;
-    return props.picks.reduce(function (chain, name) {
-      return chain.then(function () { return api.send("POST", "delete", { name: name }); }).then(function () { deleted += 1; });
-    }, Promise.resolve()).then(function () {
-      props.onChanged({ type: "success", text: deleted + (deleted === 1 ? " secret deleted." : " secrets deleted.") });
-    }, function (error) {
-      props.onChanged({ type: "danger", text: "Not everything is deleted, " + deleted + " done: " + error.message });
-    });
-  }
-
-  // Draws the confirmation: { picks, onChanged(notice), onClose() }.
+  // Draws the deletion: { name, onDeleted(), onFailed(error) }.
   return function Removal(props) {
-    var left = React.useState(WAIT);
-    var busy = React.useState(false);
-    React.useEffect(function () {
-      if (!left[0]) return undefined;
-      var timer = setTimeout(function () { left[1](left[0] - 1); }, 1000);
-      return function () { clearTimeout(timer); };
-    }, [left[0]]);
-    // Deletes once, then closes the dialog.
-    function confirm() {
-      busy[1](true);
-      run(props).then(props.onClose);
+    // Deletes the secret once, then tells the page that it is gone, or why it is not.
+    function remove() {
+      return api.send("POST", "delete", { name: props.name }).then(function () { props.onDeleted(); }, props.onFailed);
     }
-    return create(parts.Modal, {
-      isOpen: true, title: titleOf(props.picks), size: "small", onRequestClose: props.onClose,
-      actions: [
-        { text: "Cancel", variant: "tertiary", onClick: props.onClose },
-        { text: left[0] ? "Delete (" + left[0] + ")" : "Delete", variant: "primary", color: "danger", disabled: Boolean(left[0]) || busy[0], onClick: confirm },
-      ],
-    }, create("div", { "data-unas-kit": drive.id }, create(parts.Text, { variant: "body-secondary" }, bodyOf(props.picks))));
+    return create("div", { "data-unas-kit": drive.id }, create(parts.Countdown, {
+      buttonText: "Delete Secret", buttonColor: "danger", countSeconds: WAIT, title: "Delete the secret \"" + props.name + "\"?",
+      body: "It deletes the secret " + props.name + " and all its versions in the vault. This page cannot bring it back.",
+      confirmText: "Delete", cancelText: "Cancel", onConfirm: remove, onCancel: function () {},
+    }));
   };
 });
