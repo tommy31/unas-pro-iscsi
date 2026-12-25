@@ -19,9 +19,9 @@ import (
 
 const (
 	testUser   = "owner-id-123"
-	testPool   = "bb5f4058-8cae-48e0-86f1-ca6da9550d2e"
+	testPool   = "11111111-2222-3333-4444-555555555555"
 	testTarget = "iqn.2026-12.lan.unas:vm"
-	testHost   = "iqn.2026-12.lan.cluster-1:node"
+	testHost   = "iqn.2026-12.lan.example:node"
 	testSerial = "c4430898-235d-4b30-94de-e84bceb2f7ef"
 	imageSize  = 1 << 20
 )
