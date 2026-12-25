@@ -34,7 +34,7 @@ Record Size and Compression are ZFS settings: they are ignored.
 
 ![The panel added beside the LUN editor of Drive: CHAP of the Host Group, snapshots with their space, and their schedule](../../docs/images/drive-lun-extension.png)
 
-**Panel missing after the installation?** The browser still holds the script of Drive it cached before. Empty its cache once, or open a private window.
+**Panel missing after the installation?** The browser still holds the script of Drive it cached before. Empty its cache once, or open a private window. Still missing: `cat /run/unas-iscsi-nginx.state` on the NAS must say `extension active` (see [After an update of Drive](../../docs/installation.md#after-an-update-of-drive)).
 
 ## Warnings and recommendations
 
@@ -59,6 +59,7 @@ Limits:
 - One btrfs pool. Pool operations in Drive (eject, RAID change) while iSCSI runs are not supported.
 - One schedule per LUN. A scheduled snapshot that fails is tried again at the next instant of the schedule only.
 - After an update of Drive, the iSCSI menu or the panel may disappear when the new version is not supported. The targets keep serving.
+- The panels need the addition module of nginx and the manifest of Drive, which names its main script. Without one of them the panels are absent and the iSCSI screens stay.
 - Known issue: Drive cuts long Host Group names in the LUN panel.
 
 ## Reference

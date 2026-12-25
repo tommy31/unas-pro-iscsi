@@ -34,11 +34,11 @@ ExecStart=/persistent/unas-iscsi/ui/unas-iscsid \
     -csi-token-file /persistent/unas-iscsi/csi-token
 ```
 
-Restart the service, publish the API, and check that a call without the token answers `401`:
+Restart the service and apply the nginx rules again: the rule of the volume API is in place while the service has `-csi-listen`. Check that its state is `active` and that a call without the token answers `401`:
 
 ```bash
-systemctl daemon-reload && systemctl restart unas-iscsid
-install -m 0644 /persistent/unas-iscsi/nginx/shared-runnable-iscsi-csi.conf /data/unifi-core/config/http/ && nginx -t && nginx -s reload
+systemctl daemon-reload && systemctl restart unas-iscsid unas-iscsi-nginx
+grep kubernetes /run/unas-iscsi-nginx.state
 curl -sk -o /dev/null -w '%{http_code}\n' https://127.0.0.1/unas-iscsi/csi/v1/volumes/pvc-check
 ```
 
@@ -115,7 +115,7 @@ Limits:
 
 - `ReadWriteOnce` and filesystem only. No expansion, no snapshot, no clone.
 - A volume carries no topology: keep the pods on the nodes that run the plugin.
-- The rule of step 1 is not put back after a restart of nginx or of the NAS: install it again. After a firmware update, redo step 1.
+- To close the volume API, remove `10-csi.conf` and run the restart of step 1 again: the rule is withdrawn. A firmware update removes that file too: redo step 1 afterwards.
 - `uninstall.sh` removes the rule and the token, not `10-csi.conf`. Remove that file before a new installation: with it and without the token, the service does not start.
 - The certificate `ca.crt` is read when the controller starts: restart its `Deployment` after changing it.
 - Next to another iSCSI driver, such as `synology-csi`: the two share the `iscsid` of each node. This driver only opens and closes its own sessions. Its health port (`node.livenessPort`, 29761) must be free on the loopback of each node.

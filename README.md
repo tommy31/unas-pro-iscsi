@@ -28,7 +28,7 @@ UniFi OS and Drive stay as Ubiquiti ships them. The kit adds its own files besid
    - one sends the calls of these screens (`/proxy/drive/api/v2/iscsi/`) to the service of the kit instead of the server of Drive, after the UniFi OS session check;
    - one appends a loader to the main script of Drive when nginx serves it. The loader fetches the script of the kit, which adds the CHAP and snapshot panels and the S3 page.
 
-   nginx empties this directory each time it starts. A unit puts the rules back, and withdraws them if `nginx -t` refuses them.
+   nginx empties this directory each time it starts. A unit puts the rules back, by group: the iSCSI screens, the extension, and the Kubernetes API when it is on. A group that `nginx -t` refuses is withdrawn alone; the others stay. The extension rule is written for the script that the manifest of Drive names, and written again when an update of Drive changes that manifest. `/run/unas-iscsi-nginx.state` gives the state of each group.
 3. **Service.** `unas-iscsid` runs as root and listens on the loopback only: it answers what nginx passes on. It drives LIO, takes the snapshots and talks to the S3 server.
 4. **Storage.** The LUN images are in a btrfs subvolume of their own, `@iscsi`, beside the one Drive uses and mounted after the storage daemon of Ubiquiti. The S3 objects are plain files in the folder `buckets` of a Drive shared drive.
 
@@ -39,8 +39,8 @@ UniFi OS and Drive stay as Ubiquiti ships them. The kit adds its own files besid
 | Where | What |
 |---|---|
 | `/persistent/unas-iscsi/` | scripts, units, nginx rules, settings, kernel modules, the service binary |
-| `/etc/systemd/system/` | six units and one drop-in: module loading, mount of `@iscsi`, the service, the nginx rules, a copy of the saved targets |
-| `/data/unifi-core/config/http/` | three rules `shared-runnable-iscsi-*.conf` |
+| `/etc/systemd/system/` | eight units and one drop-in: module loading, mount of `@iscsi`, the service, the nginx rules, a watch on the updates of Drive, a copy of the saved targets |
+| `/data/unifi-core/config/http/` | three rules `shared-runnable-iscsi-*.conf` and the loader `unas-iscsi-ext-loader.js` |
 | storage pool | the subvolume `@iscsi`, mounted on `/mnt/iscsi` |
 | `/etc/rtslib-fb-target/` | the saved target configuration |
 | packages | `targetcli-fb` and five Python dependencies, from Debian |
@@ -76,7 +76,13 @@ Everything runs in disposable containers, from the root of the repository. The t
 docker run --rm -v "$PWD/server:/src:ro" golang:1 sh -c 'cp -r /src /tmp/s && cd /tmp/s && go vet ./... && go test -cover ./...'
 
 # The installation scripts, one suite each
-for suite in install deploy nginx-apply uninstall; do
+for suite in install deploy uninstall; do
     docker run --rm --privileged -v "$PWD:/repo:ro" debian:trixie bash "/repo/platform/tests/test-$suite.sh"
+done
+
+# The nginx rules: against a fake nginx, then in a real one
+docker build -q -t unas-nginx-test -f platform/tests/nginx.Dockerfile platform/tests
+for suite in nginx-apply nginx-rules; do
+    docker run --rm -v "$PWD:/repo:ro" unas-nginx-test bash "/repo/platform/tests/test-$suite.sh"
 done
 ```
