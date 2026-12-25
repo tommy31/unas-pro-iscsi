@@ -1,6 +1,7 @@
 // Screen of Drive: the dashboard (/drive/dashboard).
 // Source file of Drive: styles, of the dashboard (classes "styles__DashboardCard",
-// "styles__DashboardCardHeader", "styles__Title", "styles__ReadLikeText", "styles__WriteLikeText").
+// "styles__DashboardCardHeader", "styles__Title", "styles__ReadLikeText", "styles__WriteLikeText"),
+// and the choice of a range of time of its card "Disk Throughput" ("QuickFilter_Default").
 // Gives the cards of the kit what Drive draws its own cards with, and the few rules Drive keeps in
 // source files that give nothing out (UsageLegend, BtrfsPoolUsageBar), written again with its theme.
 // All of it is in the main script of Drive: it is found before Drive draws.
@@ -29,6 +30,9 @@ kit.define("drive/dashboard/styles", function (drive) {
     Text: drive.exportWhere("the text of Drive", function (source) { return source.indexOf('"data-uic-component":"Text"') !== -1; }, function (value) {
       return typeof value === "function" || Boolean(value && typeof value === "object" && value.$$typeof);
     }),
+    // The choice between a few things of Drive, as "1H 1D 1W" on its card "Disk Throughput":
+    // { tabs: [{ id, label }], selectedTabs: a Set of ids, onTabSelect(id) }.
+    Tabs: drive.named("QuickFilter_Default"),
     // The table of Drive: { idField, columns: [{ id, growthFactor, renderLabel(), renderCell(item) }], items }.
     Table: drive.named("styles__Table"),
     // The colours of Drive for what is read and what is written.
@@ -36,6 +40,8 @@ kit.define("drive/dashboard/styles", function (drive) {
     WRITE: "color-purple-06",
     // Things side by side, as the legends of Drive.
     Row: styled.div.withConfig({ displayName: "UnasKitDashboard__Row" })(["display:flex;align-items:center;gap:4px;"]),
+    // What a card puts at the right of its title, as the card "Disk Throughput" of Drive.
+    Aside: styled.div.withConfig({ displayName: "UnasKitDashboard__Aside" })(["display:flex;align-items:center;gap:12px;"]),
     Spread: styled.div.withConfig({ displayName: "UnasKitDashboard__Spread" })(["width:100%;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:4px 16px;"]),
     // A dot of a legend: { $color }.
     Dot: styled.div.withConfig({ displayName: "UnasKitDashboard__Dot" })(["width:8px;height:8px;border-radius:50%;flex:none;background:", ";"], colour),

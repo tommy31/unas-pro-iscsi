@@ -1,17 +1,21 @@
 // Screen of Drive: the dashboard (/drive/dashboard). Not a source file of Drive: what the kit adds to
 // the dashboard about iSCSI all reads here.
-// Reads: ext/metrics of the API of the kit, which gives { hosts: { connected, expected },
-// throughput: { intervalSeconds, points: [{ at, readBytesPerSecond, writeBytesPerSecond }] },
+// Reads: ext/metrics?range=1h|1d|1w of the API of the kit, which gives { hosts: { connected, expected },
+// throughput: { range, intervalSeconds, points: [{ at, readBytesPerSecond, writeBytesPerSecond }] },
 // space: { lunBytes, lunUsedBytes, snapshotBytes, volumeBytes, freeBytes, luns: [...] } }.
-// It is read once for all that is drawn, again every 5 seconds while something is drawn, and no
-// more when the NAS does not serve it.
+// The range only chooses the throughput: one read serves all that is drawn. It is read again from
+// time to time while something is drawn, at once when the range changes, and no more when the NAS
+// does not serve it.
 // Used by: drive/dashboard/StorageInfo.js, drive/dashboard/MainGraph.js, drive/dashboard/AllDrivesAndSnapshots.js.
 kit.define("drive/dashboard/IscsiMetrics", function (drive) {
   var React = drive.React;
   // The units of a size, each 1024 times the one before, as Drive writes a throughput.
   var UNITS = ["B", "KB", "MB", "GB", "TB", "PB"];
-  // The time between two reads: the NAS adds one point of throughput in that time.
-  var EVERY = 5000;
+  // The ranges of the throughput, and the time between two reads of each. The NAS reads the
+  // throughput every 5 seconds, and one point of a day or of a week moves little in that time.
+  var EVERY = { "1h": 5000, "1d": 30000, "1w": 60000 };
+  // The range shown: the last day at first, as the card "Disk Throughput" of Drive.
+  var range = "1d";
   var last = null;
   var listeners = [];
   var timer = null;
@@ -28,15 +32,41 @@ kit.define("drive/dashboard/IscsiMetrics", function (drive) {
     listeners.slice().forEach(function (listener) { listener(next); });
   }
 
-  // Reads the metrics once. A NAS that does not serve them is not asked again.
+  // Reads the metrics once. A NAS that does not serve them is not asked again. An answer that
+  // comes after the range changed is left: the read of the new range gives what is drawn.
   function read() {
-    drive.api.read("ext/metrics").then(function (value) {
+    var asked = range;
+    drive.api.read("ext/metrics?range=" + asked).then(function (value) {
+      if (asked !== range) return;
       if (value === null) stop();
       publish({ value: value, failed: "" });
     }, function (error) {
+      if (asked !== range) return;
       drive.report("metrics not read", error);
       publish({ value: null, failed: error.message });
     });
+  }
+
+  // Reads the metrics now, then again at the pace of the range shown.
+  function start() {
+    read();
+    timer = setInterval(read, EVERY[range]);
+  }
+
+  // Returns the range shown: "1h", "1d" or "1w".
+  function shown() {
+    return range;
+  }
+
+  // Shows another range: what is drawn learns it at once, and the metrics are read again.
+  function choose(next) {
+    if (next === range) return;
+    if (!EVERY[next]) throw new Error("unknown range of the throughput: " + next);
+    range = next;
+    stop();
+    // What is drawn was told something before a range can be chosen.
+    publish({ value: last.value, failed: last.failed });
+    start();
   }
 
   // Returns the last metrics read, as { value, failed }, and null before the first answer. The value
@@ -47,8 +77,7 @@ kit.define("drive/dashboard/IscsiMetrics", function (drive) {
     React.useEffect(function () {
       listeners.push(set);
       if (listeners.length === 1) {
-        read();
-        timer = setInterval(read, EVERY);
+        start();
       } else {
         set(last);
       }
@@ -76,5 +105,5 @@ kit.define("drive/dashboard/IscsiMetrics", function (drive) {
     return bytes(bytesPerSecond) + "/s";
   }
 
-  return { useMetrics: useMetrics, rate: rate, bytes: bytes };
+  return { useMetrics: useMetrics, shown: shown, choose: choose, rate: rate, bytes: bytes };
 });

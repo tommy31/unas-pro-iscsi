@@ -17,7 +17,7 @@ test("the throughput comes after \"Disk Throughput\", the LUNs after \"Drives & 
   const drawn = await show(column());
   assert.deepEqual(heads(drawn), ["alert", "alert", "banner", "Disk Throughput", "kit:iSCSI Throughput", "Backups", "Drives & Snapshots", "kit:LUNs & Snapshots"]);
   assert.deepEqual(marks(drawn), [FILES.graph, FILES.space]);
-  assert.deepEqual(server.asked, ["/proxy/drive/api/v2/iscsi/ext/metrics"]);
+  assert.deepEqual(server.asked, ["/proxy/drive/api/v2/iscsi/ext/metrics?range=1d"]);
   assert.deepEqual({ seen: state.files[FILE].seen, hits: state.files[FILE].hits }, { seen: 1, hits: 1 });
   assert.deepEqual(ofDashboard(errors), []);
 });

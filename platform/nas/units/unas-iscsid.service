@@ -11,7 +11,8 @@ ExecStart=/persistent/unas-iscsi/ui/unas-iscsid \
     -pool-id @POOL_UUID@ \
     -write-roles owner \
     -lun-dir /mnt/iscsi \
-    -helper /persistent/unas-iscsi/ui/lio_apply.py
+    -helper /persistent/unas-iscsi/ui/lio_apply.py \
+    -throughput-file /persistent/unas-iscsi/ui/throughput.json
 Restart=on-failure
 RestartSec=5
 

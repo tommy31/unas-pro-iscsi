@@ -160,6 +160,7 @@ type settings struct {
 	csiIQNBase string
 	s3Settings string
 	s3Dir      string
+	throughput string
 }
 
 // pythonPath is the interpreter of the rtslib helper on the NAS.
@@ -256,7 +257,7 @@ func run(ctx context.Context, s settings) error {
 	rec := &recorder{out: out, now: time.Now}
 	read := api{lio: lioReader{root: s.configfs}, poolID: s.poolID, nics: systemNICs, extents: fileExtents}
 	read.s3 = s3Config{settings: s.s3Settings, dir: s.s3Dir}
-	read.metrics = &metrics{lio: read.lio, extents: fileExtents, volume: volumeSpace, now: time.Now}
+	read.metrics = newMetrics(read.lio, s.throughput)
 	var wr *writer
 	if s.writeRoles != "" || s.csiAddr != "" {
 		wr = &writer{
@@ -332,6 +333,7 @@ func main() {
 	flag.StringVar(&s.csiIQNBase, "csi-iqn-base", "iqn.2026-12.lan.unas", "IQN prefix of the targets of the Kubernetes volumes")
 	flag.StringVar(&s.s3Settings, "s3-settings", "/persistent/unas-iscsi/settings.env", "settings file that names the shared drive, the port and the hosts of the S3 server")
 	flag.StringVar(&s.s3Dir, "s3-dir", "/persistent/unas-iscsi/s3", "directory where s3-install.sh keeps the certificate and the key pairs of the S3 server")
+	flag.StringVar(&s.throughput, "throughput-file", "", "file that keeps the iSCSI throughput of the last week across a restart; empty keeps it in memory only")
 	flag.Parse()
 
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
