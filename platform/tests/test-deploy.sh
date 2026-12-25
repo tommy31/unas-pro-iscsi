@@ -8,7 +8,7 @@ set -uo pipefail
 REPO=$(cd "$(dirname "$0")/../.." && pwd)
 BASE=/persistent/unas-iscsi
 KERNEL=$(uname -r)
-SCRIPTS="install.sh load-modules.sh nginx-apply.sh create-lun-storage.sh uninstall.sh s3-install.sh s3-uninstall.sh"
+SCRIPTS="install.sh load-modules.sh nginx-apply.sh create-lun-storage.sh uninstall.sh s3-install.sh s3-uninstall.sh secrets-install.sh secrets-uninstall.sh"
 failures=0
 
 # Report one expectation and count it when it fails.
@@ -161,7 +161,8 @@ run_deploy root@nas -i /keys/unas -p 2222
 check "exit status 0" succeeded
 check "SSH options passed on, before the address" grep -q -- "-i /keys/unas -p 2222 root@nas " "$CALLS"
 check "directory reserved to root" root_with_mode "$BASE" 700
-check "seven scripts, executable, owned by root" scripts_deployed
+check "nine scripts, executable, owned by root" scripts_deployed
+check "binary of the Secrets API not copied: it was not built" test ! -e "$BASE/ui/unas-secretsd"
 check "settings readable by root only" root_with_mode "$BASE/settings.env" 600
 check "settings are the ones of the repository" cmp -s "$TREE/platform/nas/settings.env" "$BASE/settings.env"
 check "units and nginx rules copied" units_and_rules_deployed
@@ -173,6 +174,15 @@ check "modules copied, checksums match" modules_deployed
 check "settings example not copied" test ! -e "$BASE/settings.env.example"
 check "helper tests not copied" test ! -e "$BASE/ui/test_lio_apply.py"
 check "says what to run next" grep -q "create-lun-storage.sh (first install only), then bash $BASE/install.sh" "$TREE/output"
+
+echo "== the binary of the Secrets API was built"
+new_case
+printf '#!/bin/sh\n' > "$TREE/out/ui/unas-secretsd"
+chmod 755 "$TREE/out/ui/unas-secretsd"
+run_deploy root@nas
+check "exit status 0" succeeded
+check "binary of the Secrets API copied, executable" root_with_mode "$BASE/ui/unas-secretsd" 755
+check "it is the one that was built" cmp -s "$TREE/out/ui/unas-secretsd" "$BASE/ui/unas-secretsd"
 
 echo "== a module damaged on the way"
 new_case

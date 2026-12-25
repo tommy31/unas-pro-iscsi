@@ -70,12 +70,16 @@ KERNEL=$(remote uname -r) || fail "cannot run a command on $TARGET over SSH"
 MODULES=$HERE/out/modules/$KERNEL
 [ -r "$MODULES/SHA256SUMS" ] || fail "no modules built for the kernel of the NAS ($KERNEL) in out/modules; run features/iscsi/modules/build.sh (see docs/installation.md)"
 
+# The binary of the optional Secrets API: sent only when it was built (see features/secrets/README.md).
+SECRETS_BINARY=""
+[ ! -x "$HERE/out/ui/unas-secretsd" ] || SECRETS_BINARY=unas-secretsd
+
 remote "mkdir -p '$BASE' && chmod 700 '$BASE' && mkdir -p '$BASE/ui' '$BASE/modules/$KERNEL'"
 send "$BASE" "${MEMBERS[@]}" -C "$(dirname "$SETTINGS")" settings.env
 # shellcheck disable=SC2086
-send "$BASE/ui" -C "$HERE/out/ui" unas-iscsid $OVERRIDE
+send "$BASE/ui" -C "$HERE/out/ui" unas-iscsid $OVERRIDE $SECRETS_BINARY
 send "$BASE/modules/$KERNEL" -C "$MODULES" .
-remote "cd '$BASE' && chmod 755 $SCRIPTS ui/unas-iscsid && chmod 600 settings.env && cd 'modules/$KERNEL' && sha256sum --quiet -c SHA256SUMS" \
+remote "cd '$BASE' && chmod 755 $SCRIPTS ui/unas-iscsid ${SECRETS_BINARY:+ui/$SECRETS_BINARY} && chmod 600 settings.env && cd 'modules/$KERNEL' && sha256sum --quiet -c SHA256SUMS" \
     || fail "the files on $TARGET do not match; run deploy.sh again"
 
 echo "deploy: files copied to $TARGET:$BASE for kernel $KERNEL."
