@@ -81,10 +81,11 @@ undo() {
     fi
 }
 
-# Tell whether the vault opens with the key in place, within the timeout.
+# Tell whether the vault opens with the key in place and takes requests, within the timeout: its health
+# address answers 200 only once it is open and active.
 vault_opens() {
     local tries=0
-    until "$BAO" status >/dev/null 2>&1; do
+    until curl -sf -o /dev/null --max-time 5 "$BAO_ADDR/v1/sys/health"; do
         tries=$((tries + 1))
         [ "$tries" -lt "$OPEN_TIMEOUT" ] || return 1
         sleep 1
