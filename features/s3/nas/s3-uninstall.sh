@@ -1,12 +1,12 @@
 #!/bin/bash
 # Remove the optional S3 server from the NAS: its systemd unit, its certificate, its private key and its key pairs.
 # The objects are plain files of the shared drive: they are never touched.
-# Usage: bash /persistent/unas-iscsi/s3-uninstall.sh
+# Usage: bash /persistent/unas-kit/s3-uninstall.sh
 # A later s3-install.sh creates a new certificate and a new key pair, to give to every client again.
 # Safe to run again after a failure. iSCSI, Drive, SMB and NFS are not touched.
 set -euo pipefail
 
-BASE=/persistent/unas-iscsi
+BASE=/persistent/unas-kit
 UNITDIR=/etc/systemd/system
 UNIT=unas-s3.service
 S3DIR=$BASE/s3

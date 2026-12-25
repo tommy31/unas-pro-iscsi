@@ -13,7 +13,7 @@ image:
 
 imagePullSecrets: []
 
-# Where the controller reaches unas-iscsid, and with which credentials.
+# Where the controller reaches unas-kitd, and with which credentials.
 nas:
   # Volume API of the NAS, over https. Example: https://192.168.1.106/unas-iscsi/csi/v1
   url: ""
@@ -21,7 +21,7 @@ nas:
   # for unifi.local whatever the address it is reached at.
   tlsServerName: unifi.local
   # Existing Secret, in the namespace of the release, with two keys:
-  #   token   the bearer token of unas-iscsid
+  #   token   the bearer token of unas-kitd
   #   ca.crt  the PEM certificate that signs the certificate of the NAS
   # The chart never creates this Secret.
   existingSecret: ""

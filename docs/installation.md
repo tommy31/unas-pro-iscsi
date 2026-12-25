@@ -1,6 +1,6 @@
 # Installation
 
-Builds the kit on a workstation, copies it to a UNAS Pro and installs it, with [iSCSI](../features/iscsi/README.md). [S3](../features/s3/README.md) and [Kubernetes volumes](../features/kubernetes/README.md) are added afterwards, from their own guide. What ends up on the NAS is listed in the [README](../README.md#what-it-deploys-on-the-nas).
+Builds the kit on a workstation, copies it to a UNAS Pro and installs it, with [iSCSI](../features/iscsi/README.md). [S3](../features/s3/README.md), [Kubernetes volumes](../features/kubernetes/README.md) and the [secrets vault](../features/secrets/README.md) are added afterwards, from their own guide. What ends up on the NAS is listed in the [README](../README.md#what-it-deploys-on-the-nas).
 
 ## Compatibility
 
@@ -45,8 +45,8 @@ docker run --rm --platform linux/arm64 -v "$PWD/from-unas:/in:ro" -v "$PWD/out:/
 **4. Workstation: build the service and the interface override.** Both are written to `out/ui/`.
 
 ```bash
-mkdir -p out/ui && docker run --rm -v "$PWD/server:/src:ro" -v "$PWD/out/ui:/out" golang:1 sh -c 'cp -r /src /tmp/s && cd /tmp/s && CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o /out/unas-iscsid .'
-docker run --rm -v "$PWD:/repo" node:22-alpine node /repo/ui/build.js
+mkdir -p out/ui && docker run --rm -v "$PWD/platform/server:/src:ro" -v "$PWD/out/ui:/out" golang:1 sh -c 'cp -r /src /tmp/s && cd /tmp/s && CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o /out/unas-kitd .'
+docker run --rm -v "$PWD:/repo" node:22-alpine node /repo/platform/ui/build.js
 ```
 
 **5. Workstation: write the settings.** The first command answers a line such as `/volume/11111111-2222-3333-4444-555555555555`: its last part is the pool identifier. Set `POOL_UUID` to it in `platform/nas/settings.env`.
@@ -62,28 +62,28 @@ cp platform/nas/settings.env.example platform/nas/settings.env
 ./deploy.sh "$NAS"
 ```
 
-**7. NAS: install the LIO command-line package.**
+**7. NAS: load the kernel modules, then install the LIO command-line package.** The package starts its service at once, and that start fails, with a `dpkg` error, while the modules are not loaded.
 
 ```bash
-ssh "$NAS" 'apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends targetcli-fb'
+ssh "$NAS" 'bash /persistent/unas-kit/load-modules.sh && apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends targetcli-fb'
 ```
 
 **8. NAS: create the LUN storage, once.** It creates the subvolume `@iscsi` and does not touch the one Drive uses.
 
 ```bash
-ssh "$NAS" 'bash /persistent/unas-iscsi/create-lun-storage.sh'
+ssh "$NAS" 'bash /persistent/unas-kit/create-lun-storage.sh'
 ```
 
 **9. NAS: install and start.** The script checks its preconditions before it changes anything.
 
 ```bash
-ssh "$NAS" 'bash /persistent/unas-iscsi/install.sh'
+ssh "$NAS" 'bash /persistent/unas-kit/install.sh'
 ```
 
-**10. Check.** Expected: six times `active`, then `/volume/<pool identifier>` and `/mnt/iscsi`, then the nginx rules by group: `screens active`, `extension active` with the main script of Drive, `kubernetes off`. If the `/volume/` line is missing, see [Recovery](#recovery).
+**10. Check.** Expected: six times `active`, then `/volume/<pool identifier>` and `/mnt/iscsi`, then the nginx rules by group: `screens active`, `extension active` with the main script of Drive, `kubernetes off`, `secrets off`. If the `/volume/` line is missing, see [Recovery](#recovery).
 
 ```bash
-ssh "$NAS" 'systemctl is-active usd unifi-drive unas-iscsi-modules rtslib-fb-targetctl unas-iscsid unas-iscsi-nginx; findmnt -rn -t btrfs -o TARGET; cat /run/unas-iscsi-nginx.state'
+ssh "$NAS" 'systemctl is-active usd unifi-drive unas-iscsi-modules rtslib-fb-targetctl unas-kitd unas-kit-nginx; findmnt -rn -t btrfs -o TARGET; cat /run/unas-kit-nginx.state'
 ```
 
 Reload Drive in the browser: an iSCSI entry appears in its menu. Then reboot the NAS once and run the check again. After a boot, the iSCSI menu can take about a minute and a half to come back.
@@ -94,17 +94,17 @@ Reload Drive in the browser: an iSCSI entry appears in its menu. Then reboot the
 
 The kit depends on one answer of Drive, on the calls of its iSCSI screens and on its manifest, which names its main script. A new name for that script needs nothing: the nginx rules are applied again when the manifest changes. When an update changes something else, the iSCSI menu or what the kit adds to the screens disappears, or the screens show errors. The targets keep serving. For what the kit adds, the console of the browser names the file concerned: see [Drive interface override](drive-ui.md#how-to-change-it).
 
-`/run/unas-iscsi-nginx.state` holds one line per group of rules (`screens`, `extension`, `kubernetes`):
+`/run/unas-kit-nginx.state` holds one line per group of rules (`screens`, `extension`, `kubernetes`, `secrets`):
 
 | State | Meaning |
 |---|---|
 | `active` | in place |
-| `off` | not asked for: the volume API is not enabled |
-| `refused` | `nginx -t` refused it. It was withdrawn alone and kept in `/persistent/unas-iscsi/rejected/` |
+| `off` | not asked for: the volume API is not enabled, or the secrets vault is not installed |
+| `refused` | `nginx -t` refused it. It was withdrawn alone and kept in `/persistent/unas-kit/rejected/` |
 | `failed` | something it needs is missing; the line says what |
 | `skipped` | it needs a group that is not in place |
 
-With a group `refused` or `failed`, `unas-iscsi-nginx.service` is failed: `journalctl -u unas-iscsi-nginx` gives the answer of nginx. `systemctl restart unas-iscsi-nginx` applies the rules again.
+With a group `refused` or `failed`, `unas-kit-nginx.service` is failed: `journalctl -u unas-kit-nginx` gives the answer of nginx. `systemctl restart unas-kit-nginx` applies the rules again.
 
 ### After a firmware update
 
@@ -112,25 +112,26 @@ Experimental. A firmware update is expected to reset `/etc` and the installed pa
 
 1. Run the `uname -r` of step 2. If the kernel release changed, adapt `KVER` and `LOCALVER` in `features/iscsi/modules/build.sh`, then redo steps 2, 3 and 6. The old modules refuse to load on another kernel.
 2. Redo steps 7 and 9. `install.sh` brings back the saved targets.
+3. With S3 or the secrets vault, run `s3-install.sh` or `secrets-install.sh` again: each keeps what it created.
 
 ### Recovery
 
 If the Drive volume is not mounted after a reboot, keep the iSCSI stack from starting and reboot. The LUN images and the saved targets stay on disk.
 
 ```bash
-ssh "$NAS" 'systemctl disable rtslib-fb-targetctl.service unas-iscsid.service unas-iscsi-nginx.service unas-iscsi-drive-watch.path && reboot'
+ssh "$NAS" 'systemctl disable rtslib-fb-targetctl.service unas-kitd.service unas-kit-nginx.service unas-kit-drive-watch.path && reboot'
 ```
 
 ### Uninstall
 
-Disconnect every iSCSI host first, and remove the [S3 server](../features/s3/README.md) if it is installed. Then choose what happens to the LUN images:
+Disconnect every iSCSI host first, and remove the [S3 server](../features/s3/README.md) and the [secrets vault](../features/secrets/README.md) if they are installed. Then choose what happens to the LUN images:
 
 ```bash
-ssh "$NAS" 'bash /persistent/unas-iscsi/uninstall.sh --keep-luns'     # the subvolume @iscsi and its images stay
-ssh "$NAS" 'bash /persistent/unas-iscsi/uninstall.sh --delete-luns'   # every LUN image is lost, with no way back
+ssh "$NAS" 'bash /persistent/unas-kit/uninstall.sh --keep-luns'     # the subvolume @iscsi and its images stay
+ssh "$NAS" 'bash /persistent/unas-kit/uninstall.sh --delete-luns'   # every LUN image is lost, with no way back
 ```
 
-The script checks that no host is connected and that removing the packages removes nothing else, and changes nothing if a check fails. It removes the nginx rules, the service, the targets, the mount, the kernel modules, the units, the packages and `/persistent/unas-iscsi/`. It does not touch Drive, SMB, NFS or the SSH access.
+The script checks that no host is connected and that removing the packages removes nothing else, and changes nothing if a check fails. It removes the nginx rules, the service, the targets, the mount, the kernel modules, the units, the packages and `/persistent/unas-kit/`. It does not touch Drive, SMB, NFS or the SSH access.
 
 On a NAS where the files were never copied, send the script over SSH. This form only supports `--keep-luns`:
 
@@ -144,9 +145,9 @@ ssh "$NAS" 'bash -s -- --keep-luns' < platform/nas/uninstall.sh
 - Never run `apt upgrade` on the NAS: it would replace packages that Ubiquiti provides.
 - Do not stop `rtslib-fb-targetctl.service` on a NAS in service: it removes every target from the kernel and cuts the connected hosts.
 - `uninstall.sh --delete-luns` cannot be undone.
-- From the Drive screens, only the UniFi OS role `owner` makes changes (`-write-roles` in `platform/nas/units/unas-iscsid.service`).
+- From the Drive screens, only the UniFi OS role `owner` makes changes (`-write-roles` in `platform/nas/units/unas-kitd.service`).
 - Only the role `owner` reads the service from Drive too (`-read-roles`, which defaults to `owner`): the LUNs, the hosts, the snapshots, the dashboard figures and the S3 page. Another user of Drive sees "Unavailable" where the kit adds figures.
-- Each change made from Drive is in the journal of the service, with its user, its method and its path, never its content: `journalctl -u unas-iscsid | grep 'INFO applied'`.
+- Each change made from Drive is in the journal of the service, with its user, its method and its path, never its content: `journalctl -u unas-kitd | grep 'INFO applied'`.
 
 ## Settings
 
@@ -158,3 +159,5 @@ ssh "$NAS" 'bash -s -- --keep-luns' < platform/nas/uninstall.sh
 | `S3_SHARE` | S3 only: name of the Drive shared drive whose folder `buckets` holds the buckets |
 | `S3_PORT` | S3 only: TCP port of the server, 1024 to 65535; `9000` in the example file |
 | `S3_HOSTS` | S3 only: IPv4 addresses and DNS names in lower case the clients use, separated by commas; the certificate is made for them |
+| `SECRETS_HOSTS` | secrets vault only: IPv4 addresses and DNS names in lower case the clients of the network use, separated by commas, the address the vault listens on first; empty for the loopback only |
+| `SECRETS_PORT` | secrets vault only: TCP port of its HTTPS listener, 1024 to 65535, read only with `SECRETS_HOSTS`; `8200` in the example file |

@@ -8,7 +8,7 @@ set -uo pipefail
 REPO=$(cd "$(dirname "$0")/../.." && pwd)
 NAS=$REPO/platform/nas
 UUID=11111111-2222-3333-4444-555555555555
-UNITS="unas-iscsi-modules.service mnt-iscsi.mount unas-iscsi-backup.path unas-iscsi-backup.service unas-iscsid.service unas-iscsi-nginx.service unas-iscsi-drive-watch.path unas-iscsi-drive-watch.service"
+UNITS="unas-iscsi-modules.service mnt-iscsi.mount unas-iscsi-backup.path unas-iscsi-backup.service unas-kitd.service unas-kit-nginx.service unas-kit-drive-watch.path unas-kit-drive-watch.service"
 failures=0
 
 # Report one expectation and count it when it fails.
@@ -23,11 +23,11 @@ check() {
     fi
 }
 
-# Start a case: a NAS root holding a complete /persistent/unas-iscsi, a mounted Drive volume with its
+# Start a case: a NAS root holding a complete /persistent/unas-kit, a mounted Drive volume with its
 # @iscsi subvolume, fake system commands, and a copy of install.sh that only knows this root.
 new_case() {
     ROOT=$(mktemp -d)
-    BASE=$ROOT/persistent/unas-iscsi
+    BASE=$ROOT/persistent/unas-kit
     UNITDIR=$ROOT/etc/systemd/system
     RTSLIB=$ROOT/etc/rtslib-fb-target
     CALLS=$ROOT/systemctl.calls
@@ -43,13 +43,13 @@ new_case() {
     # What deploy.sh sends from out/ui: install.sh only checks that the override and its mark are there.
     echo "// override" > "$BASE/ui/unas-kit-override.js"
     echo "mark" > "$BASE/ui/unas-kit-override.js.sha256"
-    printf '#!/bin/sh\n' > "$BASE/ui/unas-iscsid"
-    chmod 755 "$BASE/ui/unas-iscsid"
+    printf '#!/bin/sh\n' > "$BASE/ui/unas-kitd"
+    chmod 755 "$BASE/ui/unas-kitd"
     printf 'POOL_UUID=%s\n' "$UUID" > "$BASE/settings.env"
     : > "$CALLS"
     touch "$STATE/mounted" "$STATE/iscsi-subvolume"
     # The unit of the nginx rules fails when the case says that nginx refused some of them.
-    printf '#!/bin/sh\necho "$*" >> "%s"\n[ "$*" != "restart unas-iscsi-nginx.service" ] || [ ! -e "%s/rules-refused" ]\n' "$CALLS" "$STATE" > "$BIN/systemctl"
+    printf '#!/bin/sh\necho "$*" >> "%s"\n[ "$*" != "restart unas-kit-nginx.service" ] || [ ! -e "%s/rules-refused" ]\n' "$CALLS" "$STATE" > "$BIN/systemctl"
     printf '#!/bin/sh\nexit 0\n' > "$BIN/targetctl"
     printf '#!/bin/sh\n[ -e "%s/mounted" ]\n' "$STATE" > "$BIN/mountpoint"
     echo "$UUID" > "$STATE/fs-uuid"
@@ -111,17 +111,17 @@ check "eight units installed, mode 644" units_installed
 check "no template marker left in the installed units" no_marker_left
 check "mount unit asserts the Drive volume of the settings" grep -qx "AssertPathIsMountPoint=/volume/$UUID" "$UNITDIR/mnt-iscsi.mount"
 check "mount unit mounts the pool of the settings" grep -qx "What=/dev/disk/by-uuid/$UUID" "$UNITDIR/mnt-iscsi.mount"
-check "API service gets the pool identifier" grep -q -- "-pool-id $UUID" "$UNITDIR/unas-iscsid.service"
+check "API service gets the pool identifier" grep -q -- "-pool-id $UUID" "$UNITDIR/unas-kitd.service"
 check "drop-in of rtslib-fb-targetctl installed" has_mode "$UNITDIR/rtslib-fb-targetctl.service.d/10-unas-iscsi.conf" 644
 check "LUN mount point created" test -d "$ROOT/mnt/iscsi"
 check "rtslib directory mode 700" has_mode "$RTSLIB" 700
 check "rtslib backup directory mode 700" has_mode "$RTSLIB/backup" 700
 check "systemd reloaded" called "daemon-reload"
-check "six units enabled" called "enable unas-iscsi-modules.service unas-iscsi-backup.path unas-iscsi-drive-watch.path rtslib-fb-targetctl.service unas-iscsid.service unas-iscsi-nginx.service"
-check "modules, the two watches and target restore started" called "start unas-iscsi-modules.service unas-iscsi-backup.path unas-iscsi-drive-watch.path rtslib-fb-targetctl.service"
-check "API service restarted" called "restart unas-iscsid.service"
-check "nginx rules applied last" [ "$(tail -n 1 "$CALLS")" = "restart unas-iscsi-nginx.service" ]
-check "the unit run by the Drive watch is left to it" never_called "unas-iscsi-drive-watch.service"
+check "six units enabled" called "enable unas-iscsi-modules.service unas-iscsi-backup.path unas-kit-drive-watch.path rtslib-fb-targetctl.service unas-kitd.service unas-kit-nginx.service"
+check "modules, the two watches and target restore started" called "start unas-iscsi-modules.service unas-iscsi-backup.path unas-kit-drive-watch.path rtslib-fb-targetctl.service"
+check "API service restarted" called "restart unas-kitd.service"
+check "nginx rules applied last" [ "$(tail -n 1 "$CALLS")" = "restart unas-kit-nginx.service" ]
+check "the unit run by the Drive watch is left to it" never_called "unas-kit-drive-watch.service"
 check "target restore never restarted nor stopped" never_called "^(restart|stop|try-restart|reload) .*rtslib-fb-targetctl"
 check "mount unit never enabled nor started directly" never_called "mnt-iscsi.mount"
 check "no backup run without a saved configuration" never_called "unas-iscsi-backup.service"
@@ -158,7 +158,7 @@ new_case
 echo '{"saved": "in persistent"}' > "$BASE/saveconfig.json"
 touch "$STATE/rules-refused"
 run_install
-check "stops, names the state file" failed_with "nginx runs without some rules of the kit; see /run/unas-iscsi-nginx.state"
+check "stops, names the state file" failed_with "nginx runs without some rules of the kit; see /run/unas-kit-nginx.state"
 check "units installed all the same" units_installed
 check "backup run all the same" called "start unas-iscsi-backup.service"
 
@@ -246,9 +246,9 @@ check "nothing installed" nothing_installed
 
 echo "== service binary not executable"
 new_case
-chmod 644 "$BASE/ui/unas-iscsid"
+chmod 644 "$BASE/ui/unas-kitd"
 run_install
-check "stops, names the binary" failed_with "unas-iscsid"
+check "stops, names the binary" failed_with "unas-kitd"
 check "nothing installed" nothing_installed
 
 echo "== interface override or its mark missing"
@@ -269,9 +269,9 @@ check "nothing installed" nothing_installed
 
 echo "== one unit missing"
 new_case
-mv "$BASE/units/unas-iscsi-nginx.service" "$ROOT/unit.moved"
+mv "$BASE/units/unas-kit-nginx.service" "$ROOT/unit.moved"
 run_install
-check "stops, names the unit" failed_with "unas-iscsi-nginx.service"
+check "stops, names the unit" failed_with "unas-kit-nginx.service"
 check "nothing installed" nothing_installed
 
 echo "== targetcli-fb not installed"

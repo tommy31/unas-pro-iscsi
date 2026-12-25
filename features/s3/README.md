@@ -26,14 +26,14 @@ An S3 server on a UNAS Pro, served from a UniFi Drive shared drive, with a page 
 **3. NAS: install and start.** The script checks its preconditions, creates the folder `buckets`, the certificate and one random key pair, then starts `unas-s3.service`.
 
 ```bash
-ssh "$NAS" 'bash /persistent/unas-iscsi/s3-install.sh'
+ssh "$NAS" 'bash /persistent/unas-kit/s3-install.sh'
 ```
 
 **4. Workstation: get the certificate and a key pair.** The second command prints one line, `RCLONE_AUTH_KEY='"<access key id>,<secret access key>"'`.
 
 ```bash
-ssh "$NAS" 'cat /persistent/unas-iscsi/s3/tls.crt' > unas-s3.crt
-ssh "$NAS" 'cat /persistent/unas-iscsi/s3/auth.env'
+ssh "$NAS" 'cat /persistent/unas-kit/s3/tls.crt' > unas-s3.crt
+ssh "$NAS" 'cat /persistent/unas-kit/s3/auth.env'
 ```
 
 ### Connect a client
@@ -70,11 +70,11 @@ aws --endpoint-url https://192.168.1.106:9000 s3 ls s3://backups
 
 | To | Do |
 |---|---|
-| add or revoke a key pair | edit `/persistent/unas-iscsi/s3/auth.env` on the NAS: `RCLONE_AUTH_KEY='"<id 1>,<secret 1>","<id 2>,<secret 2>"'`, an id of 3 letters or digits or more, a secret of 16 or more. Keep both kinds of quotes. Then run `s3-install.sh` again |
-| change the names, or renew the certificate after ten years | remove `tls.crt` and `tls.key` from `/persistent/unas-iscsi/s3/`, run `s3-install.sh` again, give the new certificate to every client |
+| add or revoke a key pair | edit `/persistent/unas-kit/s3/auth.env` on the NAS: `RCLONE_AUTH_KEY='"<id 1>,<secret 1>","<id 2>,<secret 2>"'`, an id of 3 letters or digits or more, a secret of 16 or more. Keep both kinds of quotes. Then run `s3-install.sh` again |
+| change the names, or renew the certificate after ten years | remove `tls.crt` and `tls.key` from `/persistent/unas-kit/s3/`, run `s3-install.sh` again, give the new certificate to every client |
 | recover after a firmware update | run `s3-install.sh` again: it keeps the certificate and the key pairs. Experimental |
 | stop the server and keep its certificate and key pairs | `systemctl disable --now unas-s3.service` |
-| uninstall | `ssh "$NAS" 'bash /persistent/unas-iscsi/s3-uninstall.sh'`: removes the unit, the certificate and the key pairs. The objects stay in the shared drive |
+| uninstall | `ssh "$NAS" 'bash /persistent/unas-kit/s3-uninstall.sh'`: removes the unit, the certificate and the key pairs. The objects stay in the shared drive |
 
 ## Warnings and recommendations
 

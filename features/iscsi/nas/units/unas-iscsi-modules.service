@@ -1,6 +1,6 @@
 [Unit]
 Description=Load LIO iSCSI target kernel modules (UNAS out-of-tree build)
-ConditionPathExists=/persistent/unas-iscsi/load-modules.sh
+ConditionPathExists=/persistent/unas-kit/load-modules.sh
 RequiresMountsFor=/persistent
 Requires=sys-kernel-config.mount
 After=sys-kernel-config.mount
@@ -9,7 +9,7 @@ Before=rtslib-fb-targetctl.service
 [Service]
 Type=oneshot
 RemainAfterExit=yes
-ExecStart=/bin/bash /persistent/unas-iscsi/load-modules.sh
+ExecStart=/bin/bash /persistent/unas-kit/load-modules.sh
 TimeoutStartSec=60
 SyslogIdentifier=unas-iscsi
 

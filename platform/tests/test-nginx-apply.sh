@@ -10,11 +10,12 @@ set -uo pipefail
 REPO=$(cd "$(dirname "$0")/../.." && pwd)
 NAS=$REPO/platform/nas
 SCREENS="shared-runnable-iscsi-flag.conf shared-runnable-iscsi-api.conf"
-EXTENSION_RULE=shared-runnable-iscsi-ext.conf
+EXTENSION_RULE=shared-runnable-kit-override.conf
 OVERRIDE=unas-kit-override.js
 EXTENSION="$EXTENSION_RULE $OVERRIDE"
 CHUNKS='WEBPACK_CHUNK_DRIVE_@ubnt/unifi-drive-ui@9.9.9'
 KUBERNETES=shared-runnable-iscsi-csi.conf
+SECRETS=shared-runnable-secrets-api.conf
 failures=0
 
 # Report one expectation and count it when it fails.
@@ -54,7 +55,7 @@ kept_aside() {
 }
 
 # Tell whether no file of the kit is in the include directory of nginx.
-nothing_installed() { [ -z "$(find "$DEST" -name '*iscsi*' -o -name "$OVERRIDE")" ]; }
+nothing_installed() { [ -z "$(find "$DEST" -name '*iscsi*' -o -name '*kit-override*')" ]; }
 
 # Tell whether the state file holds exactly this line.
 state() { grep -qxF -- "$1" "$STATE" 2>/dev/null; }
@@ -64,10 +65,10 @@ state_starts() { grep -qF -- "$1" <(grep -- "^$1" "$STATE" 2>/dev/null); }
 
 # Tell whether the extension rule is written for this script of Drive, and for no other.
 rule_names() {
-    grep -qxF "location = /app-assets/drive/$1 {" "$DEST/shared-runnable-iscsi-ext.conf" \
-        && grep -qxF "    alias /usr/share/unifi-drive/ui/$1;" "$DEST/shared-runnable-iscsi-ext.conf" \
-        && [ "$(grep -c 'app-assets/drive/' "$DEST/shared-runnable-iscsi-ext.conf")" -eq 1 ] \
-        && ! grep -q '@DRIVE_SCRIPT@' "$DEST/shared-runnable-iscsi-ext.conf"
+    grep -qxF "location = /app-assets/drive/$1 {" "$DEST/$EXTENSION_RULE" \
+        && grep -qxF "    alias /usr/share/unifi-drive/ui/$1;" "$DEST/$EXTENSION_RULE" \
+        && [ "$(grep -c 'app-assets/drive/' "$DEST/$EXTENSION_RULE")" -eq 1 ] \
+        && ! grep -q '@DRIVE_SCRIPT@' "$DEST/$EXTENSION_RULE"
 }
 
 # Tell whether the fake nginx was asked to reload.
@@ -129,8 +130,9 @@ case \$1 in
     -t)
         [ ! -e "$ROOT/broken" ] || exit 1
         [ ! -e "$ROOT/rejects-screens" ] || [ ! -e "$DEST/shared-runnable-iscsi-flag.conf" ] || exit 1
-        [ ! -e "$ROOT/rejects-extension" ] || [ ! -e "$DEST/shared-runnable-iscsi-ext.conf" ] || exit 1
+        [ ! -e "$ROOT/rejects-extension" ] || [ ! -e "$DEST/$EXTENSION_RULE" ] || exit 1
         [ ! -e "$ROOT/rejects-kubernetes" ] || [ ! -e "$DEST/shared-runnable-iscsi-csi.conf" ] || exit 1
+        [ ! -e "$ROOT/rejects-secrets" ] || [ ! -e "$DEST/shared-runnable-secrets-api.conf" ] || exit 1
         ;;
 esac
 exit 0
@@ -139,9 +141,9 @@ FAKE
 #!/bin/bash
 [ ! -e "$ROOT/systemctl-fails" ] || exit 1
 if [ -e "$ROOT/volume-api" ]; then
-    echo "{ path=/persistent/unas-iscsi/ui/unas-iscsid ; argv[]=/persistent/unas-iscsi/ui/unas-iscsid -listen 127.0.0.1:16090 -csi-listen 127.0.0.1:16091 ; }"
+    echo "{ path=/persistent/unas-kit/ui/unas-kitd ; argv[]=/persistent/unas-kit/ui/unas-kitd -listen 127.0.0.1:16090 -csi-listen 127.0.0.1:16091 ; }"
 else
-    echo "{ path=/persistent/unas-iscsi/ui/unas-iscsid ; argv[]=/persistent/unas-iscsi/ui/unas-iscsid -listen 127.0.0.1:16090 ; }"
+    echo "{ path=/persistent/unas-kit/ui/unas-kitd ; argv[]=/persistent/unas-kit/ui/unas-kitd -listen 127.0.0.1:16090 ; }"
 fi
 FAKE
     chmod 755 "$ROOT/bin/nginx" "$ROOT/bin/systemctl"
@@ -152,6 +154,8 @@ run() {
     local expr pair
     expr="s|^BASE=.*|BASE=$BASE|;s|^DEST=.*|DEST=$DEST|;s|^STATE=.*|STATE=$STATE|"
     expr="$expr;s|^MANIFEST=.*|MANIFEST=$DRIVE/config/config.json|;s|^DRIVE_UI=.*|DRIVE_UI=$DRIVE/ui|"
+    # The Secrets API counts as installed once the case has created this file.
+    expr="$expr;s|^SECRETS_UNIT=.*|SECRETS_UNIT=$ROOT/unas-secretsd.service|"
     for pair in "$@"; do
         expr="$expr;s|^${pair%%=*}=.*|$pair|"
     done
@@ -163,7 +167,7 @@ run() {
 [ -r "$NAS/nginx-apply.sh" ] || { echo "ERROR: $NAS/nginx-apply.sh not found" >&2; exit 1; }
 # The interface override as deploy.sh sends it: built once, with its mark.
 BUILT=$(mktemp -d)
-node "$REPO/ui/build.js" "$BUILT" > "$BUILT/build.log" 2>&1 || { echo "ERROR: ui/build.js does not build the override: $(cat "$BUILT/build.log")" >&2; exit 1; }
+node "$REPO/platform/ui/build.js" "$BUILT" > "$BUILT/build.log" 2>&1 || { echo "ERROR: platform/ui/build.js does not build the override: $(cat "$BUILT/build.log")" >&2; exit 1; }
 
 echo "== every group accepted, volume API off"
 new_case
@@ -178,8 +182,40 @@ check "nginx reloaded" reloaded
 check "state: screens active" state "screens active"
 check "state: extension active, with the script" state "extension active swai-9.9.9.js"
 check "state: kubernetes off" state "kubernetes off"
-check "state: one line per group" [ "$(wc -l < "$STATE")" -eq 3 ]
+check "Secrets rule not installed" absent "$SECRETS"
+check "state: secrets off" state "secrets off"
+check "state: one line per group" [ "$(wc -l < "$STATE")" -eq 4 ]
 check "nothing kept aside" [ ! -e "$BASE/rejected" ]
+
+echo "== Secrets API installed"
+new_case
+touch "$ROOT/unas-secretsd.service"
+run
+check "exit 0" [ $? -eq 0 ]
+# shellcheck disable=SC2086
+check "screens, extension and Secrets rule installed" installed $SCREENS $EXTENSION "$SECRETS"
+check "Secrets rule is the one of the repository" cmp -s "$REPO/features/secrets/nas/nginx/$SECRETS" "$DEST/$SECRETS"
+check "state: secrets active" state "secrets active"
+
+echo "== Secrets API removed after a run that published its rule"
+rm "$ROOT/unas-secretsd.service"
+: > "$CALLS"
+run
+check "exit 0" [ $? -eq 0 ]
+check "Secrets rule withdrawn" absent "$SECRETS"
+check "state: secrets off" state "secrets off"
+
+echo "== nginx refuses the Secrets rule only"
+new_case
+touch "$ROOT/unas-secretsd.service" "$ROOT/rejects-secrets"
+run
+check "exit 1" [ $? -eq 1 ]
+# shellcheck disable=SC2086
+check "screens and extension stay" installed $SCREENS $EXTENSION
+check "Secrets rule taken out" absent "$SECRETS"
+check "Secrets rule kept aside" kept_aside "$SECRETS"
+check "nginx reloaded" reloaded
+check "state: secrets refused" state_starts "secrets refused"
 
 echo "== volume API on"
 new_case
@@ -320,7 +356,7 @@ check "screens stay" installed $SCREENS
 # shellcheck disable=SC2086
 check "extension not installed" absent $EXTENSION
 check "nginx reloaded" reloaded
-check "state: says the script is not the built one" state_starts "extension failed $BASE/ui/$OVERRIDE is not the script ui/build.js made"
+check "state: says the script is not the built one" state_starts "extension failed $BASE/ui/$OVERRIDE is not the script platform/ui/build.js made"
 
 echo "== main script of Drive names no chunk list"
 new_case
@@ -380,7 +416,7 @@ check "second run: exit 0" [ $? -eq 0 ]
 check "second run: rule for the new name only" rule_names swai-10.0.0.js
 check "second run: nginx reloaded" reloaded
 check "second run: state names the new script" state "extension active swai-10.0.0.js"
-check "second run: state has one line per group" [ "$(wc -l < "$STATE")" -eq 3 ]
+check "second run: state has one line per group" [ "$(wc -l < "$STATE")" -eq 4 ]
 
 echo "== volume API switched off after a run"
 new_case
@@ -402,7 +438,7 @@ check "exit 1" [ $? -eq 1 ]
 # shellcheck disable=SC2086
 check "screens and extension stay" installed $SCREENS $EXTENSION
 check "Kubernetes rule not installed" absent "$KUBERNETES"
-check "state: kubernetes failed" state "kubernetes failed cannot read the command of unas-iscsid.service"
+check "state: kubernetes failed" state "kubernetes failed cannot read the command of unas-kitd.service"
 
 echo "== Drive rules missing"
 new_case

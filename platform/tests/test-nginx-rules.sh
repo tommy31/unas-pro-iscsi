@@ -8,11 +8,11 @@ set -uo pipefail
 
 REPO=$(cd "$(dirname "$0")/../.." && pwd)
 NAS=$REPO/platform/nas
-BASE=/persistent/unas-iscsi
+BASE=/persistent/unas-kit
 DEST=/data/unifi-core/config/http
 DRIVE=/usr/share/unifi-drive
 INCLUDES=/usr/share/unifi-core/http
-STATE=/run/unas-iscsi-nginx.state
+STATE=/run/unas-kit-nginx.state
 URL=http://127.0.0.1:8080
 OVERRIDE=unas-kit-override.js
 CHUNKS='WEBPACK_CHUNK_DRIVE_@ubnt/unifi-drive-ui@9.9.9'
@@ -100,7 +100,7 @@ mkdir -p "$BASE/nginx" "$BASE/ui" "$DEST" "$DRIVE/config" "$DRIVE/ui" "$INCLUDES
 # As deploy.sh leaves them: the rules of the platform and of the features, and the interface override
 # with its mark, in one directory only root enters.
 cp "$NAS"/nginx/* "$REPO"/features/*/nas/nginx/* "$BASE/nginx/"
-node "$REPO/ui/build.js" "$BASE/ui" > "$WORK/build.log" 2>&1 || stop "ui/build.js does not build the override: $(cat "$WORK/build.log")"
+node "$REPO/platform/ui/build.js" "$BASE/ui" > "$WORK/build.log" 2>&1 || stop "platform/ui/build.js does not build the override: $(cat "$WORK/build.log")"
 # The override as nginx-apply.sh must install it: with the name of the chunk list of this Drive.
 sed "s|@DRIVE_CHUNKS@|$CHUNKS|g" "$BASE/ui/$OVERRIDE" > "$WORK/override.js"
 cp "$NAS/nginx-apply.sh" "$BASE/"
@@ -140,15 +140,15 @@ echo 'window.chunk = true;' > "$DRIVE/ui/drive.1.chunk.js"
 cat > "$WORK/bin/systemctl" <<FAKE
 #!/bin/bash
 if [ -e "$WORK/volume-api" ]; then
-    echo "{ path=$BASE/ui/unas-iscsid ; argv[]=$BASE/ui/unas-iscsid -listen 127.0.0.1:16090 -csi-listen 127.0.0.1:16091 ; }"
+    echo "{ path=$BASE/ui/unas-kitd ; argv[]=$BASE/ui/unas-kitd -listen 127.0.0.1:16090 -csi-listen 127.0.0.1:16091 ; }"
 else
-    echo "{ path=$BASE/ui/unas-iscsid ; argv[]=$BASE/ui/unas-iscsid -listen 127.0.0.1:16090 ; }"
+    echo "{ path=$BASE/ui/unas-kitd ; argv[]=$BASE/ui/unas-kitd -listen 127.0.0.1:16090 ; }"
 fi
 FAKE
 chmod 755 "$WORK/bin/systemctl"
-# The three services the rules lead to: the API of Drive, unas-iscsid and its volume API.
+# The three services the rules lead to: the API of Drive, unas-kitd and its volume API.
 cat > "$WORK/backends.py" <<'PY'
-"""Answer in place of the API of Drive, of unas-iscsid and of its volume API."""
+"""Answer in place of the API of Drive, of unas-kitd and of its volume API."""
 import http.server
 import threading
 
@@ -212,7 +212,7 @@ check "another script of Drive keeps its long cache" sends /app-assets/drive/dri
 check "the override cannot be asked for directly" answers 404 "/$OVERRIDE"
 check "the address of a page of the kit is left to Drive" answers 200 /drive/s3
 check "iSCSI screens shown: the answer of Drive is rewritten" answers_with /proxy/drive/api/v1/systems/info '"lunAndHostGroupManagement":{"supported":true,"reason":"btrfs"}'
-check "calls of the iSCSI screens reach unas-iscsid" answers_with /proxy/drive/api/v2/iscsi/luns '{"luns":[]}'
+check "calls of the iSCSI screens reach unas-kitd" answers_with /proxy/drive/api/v2/iscsi/luns '{"luns":[]}'
 check "volume API not published" answers 404 /unas-iscsi/csi/v1/volumes/pvc-check
 
 echo "== volume API on"
@@ -234,7 +234,7 @@ check "new script served with the override" serves /app-assets/drive/swai-10.0.0
 check "old script gone" answers 404 /app-assets/drive/swai-9.9.9.js
 
 echo "== nginx refuses the extension rule"
-echo "not_a_directive on;" >> "$BASE/nginx/shared-runnable-iscsi-ext.conf"
+echo "not_a_directive on;" >> "$BASE/nginx/shared-runnable-kit-override.conf"
 apply
 check "nginx-apply.sh: exit 1" [ $? -eq 1 ]
 check "state: extension refused" grep -q "^extension refused" "$STATE"
@@ -244,7 +244,7 @@ check "main script served as Drive ships it" eventually serves /app-assets/drive
 check "main script back to its long cache" sends /app-assets/drive/swai-10.0.0.js Cache-Control max-age=315360000
 check "iSCSI screens still shown" answers_with /proxy/drive/api/v1/systems/info '"supported":true'
 check "volume API still published" answers 401 /unas-iscsi/csi/v1/volumes/pvc-check
-check "refused rule and its override kept aside" test -e "$BASE/rejected/shared-runnable-iscsi-ext.conf" -a -e "$BASE/rejected/$OVERRIDE"
+check "refused rule and its override kept aside" test -e "$BASE/rejected/shared-runnable-kit-override.conf" -a -e "$BASE/rejected/$OVERRIDE"
 check "nginx accepts what is left" nginx -t
 
 echo "failures: $failures"

@@ -2,14 +2,14 @@
 # Install and start the optional S3 server of the NAS: one systemd unit that serves a UniFi Drive shared drive
 # over S3 and HTTPS, with the rclone Ubiquiti ships. The buckets are the folders of the folder "buckets", at the
 # root of the shared drive: nothing else of the shared drive is served.
-# Usage: bash /persistent/unas-iscsi/s3-install.sh
+# Usage: bash /persistent/unas-kit/s3-install.sh
 # Requires the files copied by deploy.sh, the S3 settings of settings.env, and the shared drive created in Drive.
 # The first run creates the folder of the buckets, the certificate and one key pair. A later run keeps them, and
 # restarts the server.
 # Nothing is changed before every check has passed. Safe to run again, for example after a firmware update.
 set -euo pipefail
 
-BASE=/persistent/unas-iscsi
+BASE=/persistent/unas-kit
 SETTINGS=$BASE/settings.env
 UNITDIR=/etc/systemd/system
 UNIT=unas-s3.service

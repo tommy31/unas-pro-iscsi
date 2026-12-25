@@ -3,7 +3,7 @@
 # Run at boot by unas-iscsi-modules.service. Safe to run again: loaded modules are skipped.
 set -euo pipefail
 
-BASE=/persistent/unas-iscsi
+BASE=/persistent/unas-kit
 KVER=$(uname -r)
 MODDIR=$BASE/modules/$KVER
 DBROOT=/etc/rtslib-fb-target

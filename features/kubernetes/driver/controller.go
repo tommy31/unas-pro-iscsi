@@ -307,7 +307,7 @@ var nasCodes = map[string]codes.Code{
 	codeUnavailable: codes.Unavailable,
 	codeBadRequest:  codes.InvalidArgument,
 	codeForbidden:   codes.PermissionDenied,
-	// An answer that is not from unas-iscsid is a broken path to it, not a verdict.
+	// An answer that is not from unas-kitd is a broken path to it, not a verdict.
 	codeNotTheAPI: codes.Unavailable,
 }
 

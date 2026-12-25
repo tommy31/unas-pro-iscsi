@@ -3,28 +3,31 @@
 # nginx.service empties that directory each time it starts, and unifi-core writes its own rules again.
 # The rules go in by group, each one checked by nginx on its own: a group that nginx refuses is taken
 # out alone and the others stay. The outcome of each group is written to STATE.
-# Run by unas-iscsi-nginx.service after every nginx start and after an update of Drive. Safe to run again.
+# Run by unas-kit-nginx.service after every nginx start and after an update of Drive. Safe to run again.
 set -euo pipefail
 
-BASE=/persistent/unas-iscsi
+BASE=/persistent/unas-kit
 SRC=$BASE/nginx
-# Where deploy.sh puts what ui/build.js made: the override script and its mark.
+# Where deploy.sh puts what platform/ui/build.js made: the override script and its mark.
 UI=$BASE/ui
 DEST=/data/unifi-core/config/http
 REJECTED=$BASE/rejected
 # One line per group: its name, its state (active, off, refused, failed or skipped), then a detail.
-STATE=/run/unas-iscsi-nginx.state
+STATE=/run/unas-kit-nginx.state
 # Drive names its main script in its manifest: the extension rule is written for that name.
 MANIFEST=/usr/share/unifi-drive/config/config.json
 DRIVE_UI=/usr/share/unifi-drive/ui
-SERVICE=unas-iscsid.service
+SERVICE=unas-kitd.service
 SCREENS_RULES="shared-runnable-iscsi-flag.conf shared-runnable-iscsi-api.conf"
-EXTENSION_RULE=shared-runnable-iscsi-ext.conf
-# The script ui/build.js made. Copied next to the rules: the nginx workers serve it, and they cannot read BASE.
+EXTENSION_RULE=shared-runnable-kit-override.conf
+# The script platform/ui/build.js made. Copied next to the rules: the nginx workers serve it, and they cannot read BASE.
 EXTENSION_OVERRIDE=unas-kit-override.js
-# The mark ui/build.js gave the script once it had checked it.
+# The mark platform/ui/build.js gave the script once it had checked it.
 EXTENSION_MARK=$EXTENSION_OVERRIDE.sha256
 KUBERNETES_RULE=shared-runnable-iscsi-csi.conf
+SECRETS_RULE=shared-runnable-secrets-api.conf
+# The unit secrets-install.sh installs: the rule of the Secrets API is published only with it.
+SECRETS_UNIT=/etc/systemd/system/unas-secretsd.service
 # Our rules proxy to the Drive upstream: they are only valid once unifi-core has written these.
 NEEDED="shared-runnable-drive.conf upstream-drive_api_backend.conf"
 WAIT_SECONDS=300
@@ -40,10 +43,10 @@ chunk_list=""
 extension_problem=""
 
 # Print an informational line to the journal.
-log() { echo "unas-iscsi: $*"; }
+log() { echo "unas-kit: $*"; }
 
 # Print an error with its remediation and stop.
-fail() { echo "unas-iscsi: ERROR: $*" >&2; exit 1; }
+fail() { echo "unas-kit: ERROR: $*" >&2; exit 1; }
 
 # Tell whether unifi-core has finished writing: the Drive rules exist and the directory is quiet.
 drive_rules_ready() {
@@ -61,7 +64,7 @@ record() {
     case $state in
         refused|failed)
             problems=yes
-            echo "unas-iscsi: ERROR: $group rules $state${detail:+: $detail}" >&2
+            echo "unas-kit: ERROR: $group rules $state${detail:+: $detail}" >&2
             ;;
         *) log "$group rules $state${detail:+: $detail}" ;;
     esac
@@ -97,14 +100,14 @@ print(json.load(open(sys.argv[1], encoding="utf-8"))["manifest"]["ui"]["index"])
 read_chunk_list() { grep -o 'WEBPACK_CHUNK_DRIVE_[A-Za-z0-9@/._-]*' "$DRIVE_UI/$1" | sort -u; }
 
 # Find what the extension rule needs, before any file of nginx is touched: an override script that is
-# the one ui/build.js made, the addition module of nginx, the main script of Drive and its chunk list.
+# the one platform/ui/build.js made, the addition module of nginx, the main script of Drive and its chunk list.
 # Sets drive_script and chunk_list, or extension_problem when the extension cannot be installed.
 prepare_extension() {
     local deadline
     # The script is appended to the script of Drive: one that is cut short or changed by hand, and so
     # was never checked, could keep Drive itself from loading.
     if ! (cd "$UI" && sha256sum --status -c "$EXTENSION_MARK"); then
-        extension_problem="$UI/$EXTENSION_OVERRIDE is not the script ui/build.js made; build it and run deploy.sh again"
+        extension_problem="$UI/$EXTENSION_OVERRIDE is not the script platform/ui/build.js made; build it and run deploy.sh again"
         return 0
     fi
     if [[ "$(nginx -V 2>&1)" != *http_addition_module* ]]; then
@@ -139,7 +142,7 @@ prepare_extension() {
     fi
 }
 
-# The iSCSI screens of Drive: the flag that shows them, and the route of their calls to unas-iscsid.
+# The iSCSI screens of Drive: the flag that shows them, and the route of their calls to unas-kitd.
 apply_screens() {
     local name
     for name in $SCREENS_RULES; do
@@ -155,7 +158,7 @@ apply_screens() {
 
 # The extension of the Drive interface: nginx appends the override script to the main script of Drive.
 apply_extension() {
-    # The override calls unas-iscsid through the route of the iSCSI screens.
+    # The override calls unas-kitd through the route of the iSCSI screens.
     if [ ! -e "$DEST/shared-runnable-iscsi-api.conf" ]; then
         record extension skipped "needs the screens rules"
         return 0
@@ -174,7 +177,7 @@ apply_extension() {
     fi
 }
 
-# The volume API for Kubernetes: published only while unas-iscsid is set to serve it.
+# The volume API for Kubernetes: published only while unas-kitd is set to serve it.
 apply_kubernetes() {
     local command
     if ! command=$(systemctl show "$SERVICE" --property ExecStart --value); then
@@ -193,11 +196,25 @@ apply_kubernetes() {
     fi
 }
 
+# The Secrets API of the Secrets page of Drive: published only while its service is installed.
+apply_secrets() {
+    if [ ! -e "$SECRETS_UNIT" ]; then
+        record secrets off
+        return 0
+    fi
+    install -m 0644 "$SRC/$SECRETS_RULE" "$DEST/$SECRETS_RULE"
+    if accepted "$SECRETS_RULE"; then
+        record secrets active
+    else
+        record secrets refused "moved to $REJECTED"
+    fi
+}
+
 [ "$(id -u)" -eq 0 ] || fail "must run as root"
 for tool in nginx python3 sha256sum systemctl; do
     command -v "$tool" >/dev/null || fail "$tool not found"
 done
-for name in $SCREENS_RULES $EXTENSION_RULE $KUBERNETES_RULE; do
+for name in $SCREENS_RULES $EXTENSION_RULE $KUBERNETES_RULE $SECRETS_RULE; do
     [ -r "$SRC/$name" ] || fail "missing $SRC/$name; copy the nginx rules again"
 done
 for name in $EXTENSION_OVERRIDE $EXTENSION_MARK; do
@@ -214,12 +231,13 @@ done
 prepare_extension
 
 # Each group is judged on what this run installs: nothing of an earlier run stays in the way.
-for name in $SCREENS_RULES $EXTENSION_RULE $EXTENSION_OVERRIDE $KUBERNETES_RULE; do
+for name in $SCREENS_RULES $EXTENSION_RULE $EXTENSION_OVERRIDE $KUBERNETES_RULE $SECRETS_RULE; do
     rm -f -- "$DEST/$name"
 done
 apply_screens
 apply_extension
 apply_kubernetes
+apply_secrets
 nginx -s reload
 printf '%s' "$report" > "$STATE.new"
 mv "$STATE.new" "$STATE"
