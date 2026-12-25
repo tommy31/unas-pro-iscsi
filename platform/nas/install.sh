@@ -12,8 +12,9 @@ UNITDIR=/etc/systemd/system
 DROPIN_DIR=$UNITDIR/rtslib-fb-targetctl.service.d
 SAVECONFIG=/etc/rtslib-fb-target/saveconfig.json
 UNITS="unas-iscsi-modules.service mnt-iscsi.mount unas-iscsi-backup.path unas-iscsi-backup.service unas-iscsid.service unas-iscsi-nginx.service unas-iscsi-drive-watch.path unas-iscsi-drive-watch.service"
-# What nginx-apply.sh installs: the rules, and the loader that the extension rule serves.
-NGINX_FILES="shared-runnable-iscsi-flag.conf shared-runnable-iscsi-api.conf shared-runnable-iscsi-ext.conf unas-iscsi-ext-loader.js shared-runnable-iscsi-csi.conf"
+# What nginx-apply.sh installs: the rules, and the interface override that the extension rule serves.
+NGINX_FILES="shared-runnable-iscsi-flag.conf shared-runnable-iscsi-api.conf shared-runnable-iscsi-ext.conf shared-runnable-iscsi-csi.conf"
+UI_FILES="unas-kit-override.js unas-kit-override.js.sha256"
 # Written by nginx-apply.sh: which rules nginx runs with.
 NGINX_STATE=/run/unas-iscsi-nginx.state
 # Started, never restarted: stopping rtslib-fb-targetctl.service clears every target from LIO.
@@ -49,6 +50,9 @@ grep -q '/@iscsi$' <<<"$subvolumes" || fail "no @iscsi subvolume in the pool; ru
 [ -r "$BASE/ui/lio_apply.py" ] || fail "missing $BASE/ui/lio_apply.py"
 for file in $NGINX_FILES; do
     [ -r "$BASE/nginx/$file" ] || fail "missing $BASE/nginx/$file"
+done
+for file in $UI_FILES; do
+    [ -r "$BASE/ui/$file" ] || fail "missing $BASE/ui/$file; build the interface override (node ui/build.js) and run deploy.sh again"
 done
 command -v targetctl >/dev/null || fail "targetctl not found; run: apt-get install --no-install-recommends targetcli-fb"
 for unit in $UNITS 10-unas-iscsi.conf; do

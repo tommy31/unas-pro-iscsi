@@ -117,7 +117,7 @@ kit.define("pages/s3/DriveParts", function (drive) {
       return source.indexOf('displayName:"CountdownDialog__TextWrapper"') !== -1 && source.split('displayName:"').length === 2;
     }, function (value) { return Boolean(value) && typeof value === "object"; }),
     icons: {
-      add: icon("AddWithCircleIcon"), minus: icon("MinusSecondaryIcon"), copy: icon("CopyIcon"), download: icon("DownloadIcon"), file: icon("FileIcon"),
+      add: icon("AddWithCircleIcon"), copy: icon("CopyIcon"), download: icon("DownloadIcon"), file: icon("FileIcon"),
       folder: icon("FolderIcon"), trash: icon("TrashIcon"), arrow: icon("ArrowRightSecondaryIcon"),
     },
     // The router of Drive: where the browser is, and the way to go elsewhere without loading Drive again.

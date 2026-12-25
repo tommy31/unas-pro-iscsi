@@ -21,8 +21,8 @@ LUN_MOUNT=/mnt/iscsi
 SUBVOLUME=@iscsi
 # Put the nginx rules back after each nginx start and each update of Drive: disabled before the rules are removed.
 NGINX_UNITS="unas-iscsi-drive-watch.path unas-iscsi-nginx.service"
-# Next to the rules: the loader that the extension rule serves. Elsewhere: the state nginx-apply.sh writes.
-NGINX_LOADER=unas-iscsi-ext-loader.js
+# Next to the rules: the interface override that the extension rule serves. Elsewhere: the state nginx-apply.sh writes.
+NGINX_OVERRIDE=unas-kit-override.js
 NGINX_STATE=/run/unas-iscsi-nginx.state
 UNITS="unas-iscsi-drive-watch.service unas-iscsid.service unas-iscsi-backup.path unas-iscsi-backup.service unas-iscsi-modules.service"
 # Unloaded in this order: each module is used by the ones before it.
@@ -95,7 +95,7 @@ disable_unit() {
 remove_nginx_rules() {
     local rule removed=no
     rm -f -- "$NGINX_STATE"
-    for rule in "$NGINX_DIR"/shared-runnable-iscsi-*.conf "$NGINX_DIR/$NGINX_LOADER"; do
+    for rule in "$NGINX_DIR"/shared-runnable-iscsi-*.conf "$NGINX_DIR/$NGINX_OVERRIDE"; do
         [ -e "$rule" ] || continue
         rm -f -- "$rule"
         removed=yes

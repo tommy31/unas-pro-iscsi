@@ -36,6 +36,9 @@ new_case() {
     chmod 644 "$TREE/platform/nas/settings.env"
     printf '#!/bin/sh\n' > "$TREE/out/ui/unas-iscsid"
     chmod 755 "$TREE/out/ui/unas-iscsid"
+    # What ui/build.js makes: deploy.sh copies the script and its mark as they are.
+    echo "// override of $TREE" > "$TREE/out/ui/unas-kit-override.js"
+    (cd "$TREE/out/ui" && sha256sum unas-kit-override.js > unas-kit-override.js.sha256)
     for name in target_core_mod target_core_file iscsi_target_mod; do
         echo "module $name of $TREE" > "$TREE/out/modules/$KERNEL/$name.ko"
     done
@@ -121,6 +124,15 @@ run_deploy root@nas
 check "stops, names the binary" failed_with "out/ui/unas-iscsid"
 check "ssh never called" ssh_untouched
 
+echo "== interface override not built"
+for piece in unas-kit-override.js unas-kit-override.js.sha256; do
+    new_case
+    mv "$TREE/out/ui/$piece" "$TREE/override.moved"
+    run_deploy root@nas
+    check "$piece: stops, names the file and the build" failed_with "out/ui/$piece; build the interface override first: node ui/build.js"
+    check "$piece: ssh never called" ssh_untouched
+done
+
 echo "== NAS unreachable"
 new_case
 touch "$TREE/ssh-down"
@@ -154,6 +166,7 @@ check "settings readable by root only" root_with_mode "$BASE/settings.env" 600
 check "settings are the ones of the repository" cmp -s "$TREE/platform/nas/settings.env" "$BASE/settings.env"
 check "units and nginx rules copied" units_and_rules_deployed
 check "service binary executable" root_with_mode "$BASE/ui/unas-iscsid" 755
+check "interface override copied with its mark" bash -c "cmp -s '$TREE/out/ui/unas-kit-override.js' '$BASE/ui/unas-kit-override.js' && cd '$BASE/ui' && sha256sum --quiet -c unas-kit-override.js.sha256"
 check "LIO helper copied" cmp -s "$TREE/features/iscsi/nas/ui/lio_apply.py" "$BASE/ui/lio_apply.py"
 check "Python cache not copied" test ! -e "$BASE/ui/__pycache__"
 check "modules copied, checksums match" modules_deployed

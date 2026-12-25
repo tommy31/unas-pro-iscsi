@@ -14,7 +14,8 @@ DRIVE=/usr/share/unifi-drive
 INCLUDES=/usr/share/unifi-core/http
 STATE=/run/unas-iscsi-nginx.state
 URL=http://127.0.0.1:8080
-LOADER=$NAS/nginx/unas-iscsi-ext-loader.js
+OVERRIDE=unas-kit-override.js
+CHUNKS='WEBPACK_CHUNK_DRIVE_@ubnt/unifi-drive-ui@9.9.9'
 failures=0
 
 # Report one expectation and count it when it fails.
@@ -59,8 +60,12 @@ serves() {
 # Tell whether nginx answers this address with this value for this header.
 sends() { [ "$(curl -s -D - -o /dev/null "$URL$1" | tr -d '\r' | sed -n "s/^$2: //Ip")" = "$3" ]; }
 
-# Tell whether nginx sends the browser from this address to this one.
-redirects() { [ "$(curl -s -o /dev/null -w '%{redirect_url}' "$URL$1")" = "$URL$2" ]; }
+# Print the value nginx gives this header for this address.
+header() { curl -s -D - -o /dev/null "$URL$2" | tr -d '\r' | sed -n "s/^$1: //Ip"; }
+
+# Tell whether nginx answers this status to a browser that asks whether its copy of this address, with
+# this mark and this date, is still good.
+confirms() { [ "$(curl -s -o /dev/null -w '%{http_code}' -H "If-None-Match: $3" -H "If-Modified-Since: $4" "$URL$2")" = "$1" ]; }
 
 # Tell whether the body nginx answers for this address holds this text.
 answers_with() { grep -qF -- "$2" <(curl -s "$URL$1"); }
@@ -68,11 +73,11 @@ answers_with() { grep -qF -- "$2" <(curl -s "$URL$1"); }
 # Tell whether the state file holds exactly this line.
 state() { grep -qxF -- "$1" "$STATE" 2>/dev/null; }
 
-# Make the stand-in for Drive ship this main script. Its last line is a comment with no end, the
-# hardest ending for what nginx appends.
+# Make the stand-in for Drive ship this main script, with the list where webpack registers its chunks.
+# Its last line is a comment with no end, the hardest ending for what nginx appends.
 drive_ships() {
     printf '{"manifest":{"ui":{"dir":"./ui","index":"%s"}}}' "$1" > "$DRIVE/config/config.json"
-    printf 'window.drive = "%s";\n//# sourceMappingURL=%s.map' "$1" "$1" > "$DRIVE/ui/$1"
+    printf 'self["%s"]=self["%s"]||[];self["%s"].push([]);\n//# sourceMappingURL=%s.map' "$CHUNKS" "$CHUNKS" "$CHUNKS" "$1" > "$DRIVE/ui/$1"
 }
 
 # Run nginx-apply.sh as the unit does, once unifi-core has left the include directory alone.
@@ -91,9 +96,13 @@ for tool in nginx curl node python3 runuser; do
 done
 
 WORK=$(mktemp -d)
-mkdir -p "$BASE/nginx" "$DEST" "$DRIVE/config" "$DRIVE/ui" "$INCLUDES" "$WORK/bin"
-# As deploy.sh leaves them: the rules of the platform and of the features in one directory only root enters.
+mkdir -p "$BASE/nginx" "$BASE/ui" "$DEST" "$DRIVE/config" "$DRIVE/ui" "$INCLUDES" "$WORK/bin"
+# As deploy.sh leaves them: the rules of the platform and of the features, and the interface override
+# with its mark, in one directory only root enters.
 cp "$NAS"/nginx/* "$REPO"/features/*/nas/nginx/* "$BASE/nginx/"
+node "$REPO/ui/build.js" "$BASE/ui" > "$WORK/build.log" 2>&1 || stop "ui/build.js does not build the override: $(cat "$WORK/build.log")"
+# The override as nginx-apply.sh must install it: with the name of the chunk list of this Drive.
+sed "s|@DRIVE_CHUNKS@|$CHUNKS|g" "$BASE/ui/$OVERRIDE" > "$WORK/override.js"
 cp "$NAS/nginx-apply.sh" "$BASE/"
 chmod 700 "$BASE"
 # What the rules include from unifi-core, and what unifi-core writes for Drive.
@@ -145,7 +154,7 @@ import threading
 
 ANSWERS = {
     18081: {"/api/v1/systems/info": (200, "application/json", '{"features":{"lunAndHostGroupManagement":{"supported":false,"reason":"btrfs"}}}')},
-    16090: {"/api/v2/iscsi/ext/drive.js": (200, "application/javascript", "// extension script")},
+    16090: {"/api/v2/iscsi/luns": (200, "application/json", '{"luns":[]}')},
     16091: {"/csi/v1/volumes/pvc-check": (401, "application/json", '{"error":"missing token"}')},
 }
 
@@ -172,28 +181,14 @@ for port in ANSWERS:
     threading.Thread(target=server.serve_forever, daemon=True).start()
 threading.Event().wait()
 PY
-# Runs the script nginx served in place of a browser, and prints what Drive and the loader did.
-cat > "$WORK/browser.js" <<'JS'
-const fs = require("fs");
-const vm = require("vm");
-const did = [];
-const page = {
-  console,
-  Event: function (name) { this.name = name; },
-  window: {
-    location: { pathname: "/drive/dashboard" },
-    addEventListener: (name) => did.push("listens:" + name),
-    dispatchEvent: () => {},
-  },
-  document: { createElement: () => ({}), head: { appendChild: (script) => did.push("loads:" + script.src) } },
-};
-vm.runInNewContext(fs.readFileSync(process.argv[2], "utf8"), page);
-console.log(["drive:" + page.window.drive, "guard:" + page.window.unasS3Guard].concat(did).join(" "));
-JS
 # Its output is kept apart: a pipe that reads this test must not wait for the stand-ins.
 python3 -I "$WORK/backends.py" > "$WORK/backends.log" 2>&1 &
 nginx || stop "nginx did not start with the stand-in rules of Drive"
 eventually answers 200 /drive/s3 || stop "nginx does not answer on $URL"
+# What a browser keeps with its copy of the script of Drive, before the override.
+mark=$(header ETag /app-assets/drive/swai-9.9.9.js)
+dated=$(header Last-Modified /app-assets/drive/swai-9.9.9.js)
+[ -n "$mark" ] && [ -n "$dated" ] || stop "the stand-in for Drive gives its script no mark or no date"
 
 echo "== rules installed by nginx-apply.sh, volume API off"
 apply
@@ -203,22 +198,21 @@ check "nginx-apply.sh: exit 0" [ "$code" -eq 0 ]
 check "state: screens active" state "screens active"
 check "state: extension active" state "extension active swai-9.9.9.js"
 check "state: kubernetes off" state "kubernetes off"
-check "the S3 address is sent to a page of Drive" eventually answers 302 /drive/s3
-check "the workers of nginx cannot read the base directory" bash -c "! runuser -u www-data -- test -r '$BASE/nginx/unas-iscsi-ext-loader.js'"
-check "main script of Drive served with the loader after it" serves /app-assets/drive/swai-9.9.9.js "$DRIVE/ui/swai-9.9.9.js" "$LOADER"
-check "what is served is valid JavaScript" node --check "$WORK/served.js"
-check "Drive runs, then the guard and the loader, whatever ends the script of Drive" \
-    [ "$(node "$WORK/browser.js" "$WORK/served.js" 2>&1)" = "drive:swai-9.9.9.js guard:true listens:popstate listens:pushstate listens:replacestate loads:/proxy/drive/api/v2/iscsi/ext/drive.js" ]
-check "main script: the browser must ask again at each load" sends /app-assets/drive/swai-9.9.9.js Cache-Control no-cache
+check "main script: the browser keeps no copy" eventually sends /app-assets/drive/swai-9.9.9.js Cache-Control no-store
+check "the workers of nginx cannot read the base directory" bash -c "! runuser -u www-data -- test -r '$BASE/ui/$OVERRIDE'"
+check "main script of Drive served with the override after it" serves /app-assets/drive/swai-9.9.9.js "$DRIVE/ui/swai-9.9.9.js" "$WORK/override.js"
+check "what is served is valid JavaScript, whatever ends the script of Drive" node --check "$WORK/served.js"
+check "the override names the chunk list of this Drive" grep -qF "var CHUNKS = \"$CHUNKS\";" "$WORK/served.js"
+# A worker of before the reload can still answer for a moment, with the rule of Drive alone.
+check "main script: a copy kept from before the override is not confirmed" eventually confirms 200 /app-assets/drive/swai-9.9.9.js "$mark" "$dated"
+check "main script: a copy kept from an earlier override is not confirmed" eventually confirms 200 /app-assets/drive/swai-9.9.9.js "W/$mark" "$dated"
 check "main script: served as JavaScript" sends /app-assets/drive/swai-9.9.9.js Content-Type application/javascript
 check "another script of Drive is served as Drive wants" serves /app-assets/drive/drive.1.chunk.js "$DRIVE/ui/drive.1.chunk.js"
 check "another script of Drive keeps its long cache" sends /app-assets/drive/drive.1.chunk.js Cache-Control max-age=315360000
-check "the loader cannot be asked for directly" answers 404 /unas-iscsi-ext-loader.js
-check "S3 page: address kept in the fragment" redirects /drive/s3 "/drive/iscsi/luns#/drive/s3"
-check "S3 page: folder and query kept" redirects "/drive/s3/photos/2026/?x=1" "/drive/iscsi/luns#/drive/s3/photos/2026/?x=1"
-check "S3 page: encoded names kept encoded" redirects "/drive/s3/my%20photos/%C3%A9t%C3%A9/" "/drive/iscsi/luns#/drive/s3/my%20photos/%C3%A9t%C3%A9/"
+check "the override cannot be asked for directly" answers 404 "/$OVERRIDE"
+check "the address of a page of the kit is left to Drive" answers 200 /drive/s3
 check "iSCSI screens shown: the answer of Drive is rewritten" answers_with /proxy/drive/api/v1/systems/info '"lunAndHostGroupManagement":{"supported":true,"reason":"btrfs"}'
-check "calls of the iSCSI screens reach unas-iscsid" answers_with /proxy/drive/api/v2/iscsi/ext/drive.js "// extension script"
+check "calls of the iSCSI screens reach unas-iscsid" answers_with /proxy/drive/api/v2/iscsi/luns '{"luns":[]}'
 check "volume API not published" answers 404 /unas-iscsi/csi/v1/volumes/pvc-check
 
 echo "== volume API on"
@@ -227,7 +221,7 @@ apply
 check "nginx-apply.sh: exit 0" [ $? -eq 0 ]
 check "state: kubernetes active" state "kubernetes active"
 check "volume API published: its own refusal comes back" eventually answers 401 /unas-iscsi/csi/v1/volumes/pvc-check
-check "main script still served with the loader" serves /app-assets/drive/swai-9.9.9.js "$DRIVE/ui/swai-9.9.9.js" "$LOADER"
+check "main script still served with the override" serves /app-assets/drive/swai-9.9.9.js "$DRIVE/ui/swai-9.9.9.js" "$WORK/override.js"
 
 echo "== an update of Drive renames its script"
 mv "$DRIVE/ui/swai-9.9.9.js" "$WORK/old-script.js"
@@ -235,8 +229,8 @@ drive_ships swai-10.0.0.js
 apply
 check "nginx-apply.sh: exit 0" [ $? -eq 0 ]
 check "state: extension active, new script" state "extension active swai-10.0.0.js"
-check "new script: the browser must ask again at each load" eventually sends /app-assets/drive/swai-10.0.0.js Cache-Control no-cache
-check "new script served with the loader" serves /app-assets/drive/swai-10.0.0.js "$DRIVE/ui/swai-10.0.0.js" "$LOADER"
+check "new script: the browser keeps no copy" eventually sends /app-assets/drive/swai-10.0.0.js Cache-Control no-store
+check "new script served with the override" serves /app-assets/drive/swai-10.0.0.js "$DRIVE/ui/swai-10.0.0.js" "$WORK/override.js"
 check "old script gone" answers 404 /app-assets/drive/swai-9.9.9.js
 
 echo "== nginx refuses the extension rule"
@@ -246,12 +240,11 @@ check "nginx-apply.sh: exit 1" [ $? -eq 1 ]
 check "state: extension refused" grep -q "^extension refused" "$STATE"
 check "state: screens active" state "screens active"
 check "state: kubernetes active" state "kubernetes active"
-check "the S3 address is left to Drive again" eventually answers 200 /drive/s3
-check "main script served as Drive ships it" serves /app-assets/drive/swai-10.0.0.js "$DRIVE/ui/swai-10.0.0.js"
+check "main script served as Drive ships it" eventually serves /app-assets/drive/swai-10.0.0.js "$DRIVE/ui/swai-10.0.0.js"
 check "main script back to its long cache" sends /app-assets/drive/swai-10.0.0.js Cache-Control max-age=315360000
 check "iSCSI screens still shown" answers_with /proxy/drive/api/v1/systems/info '"supported":true'
 check "volume API still published" answers 401 /unas-iscsi/csi/v1/volumes/pvc-check
-check "refused rule and its loader kept aside" test -e "$BASE/rejected/shared-runnable-iscsi-ext.conf" -a -e "$BASE/rejected/unas-iscsi-ext-loader.js"
+check "refused rule and its override kept aside" test -e "$BASE/rejected/shared-runnable-iscsi-ext.conf" -a -e "$BASE/rejected/$OVERRIDE"
 check "nginx accepts what is left" nginx -t
 
 echo "failures: $failures"
