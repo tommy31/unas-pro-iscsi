@@ -43,7 +43,7 @@ UniFi Drive ships iSCSI screens, but its server refuses them on a btrfs pool and
 | `nas/load-modules.sh` | loads the modules when the NAS boots |
 | `nas/nginx-apply.sh` | puts the nginx rules back after each nginx start |
 | `nas/units/` | systemd units; two are templates filled in by `install.sh`, one by `s3-install.sh` |
-| `nas/nginx/` | nginx rules: display of the iSCSI screens, routing to `unas-iscsid`, loading of the extension script |
+| `nas/nginx/` | nginx rules: display of the iSCSI screens, routing to `unas-iscsid`, loading of the extension script; one more, not applied by the installation, for the volume API |
 | `nas/ui/lio_apply.py` | applies one change to LIO with `rtslib-fb`, then saves the configuration |
 | `server/` | `unas-iscsid`, in Go |
 | `server/ext/drive.js` | extension script of the Drive interface, built into `unas-iscsid` |
@@ -508,6 +508,88 @@ Every call needs an allowed role, reading included: listing and downloading obje
 - A download is always sent as a file to save, so that an object can never run as a page of the NAS.
 - The guard of the history events and the redirect were checked against a stand-in for Drive built from its 4.7.13 scripts, and the redirect on the NAS with `curl`. In a real Drive 4.7.13 session on the test NAS, the entry, the page, the creation of a bucket and its view were used from the entry of the rail. Not checked there: a link to `/drive/s3/...` opened before the UniFi OS login, the back and forward buttons, Safari.
 
+## Volume API for Kubernetes (optional, off by default)
+
+`unas-iscsid` can also serve an API that creates and deletes volumes without a UniFi OS session, for a Kubernetes CSI driver. It is off unless the service is started with `-csi-listen`, and `install.sh` never turns it on. The driver itself is not in this repository yet.
+
+A volume is an image file in the LUN directory, its LIO storage object, and a target of its own that exports it as LUN 0. The API shares the lock of the Drive API, so the two never change LIO at the same time. A volume appears in the Drive screens like any LUN, with a Host Group of its name.
+
+| Call | Effect |
+|---|---|
+| `GET /csi/v1/volumes/{name}` | size, target IQN, LUN number, allowed hosts, connected hosts |
+| `PUT /csi/v1/volumes/{name}` | create the volume, `{"sizeBytes", "thick", "writeCache"}`. The same call again completes a volume that a failure left half-made; another size is refused |
+| `DELETE /csi/v1/volumes/{name}` | delete the target, the storage object and the image. Refused while a host is connected, and while the volume has snapshots |
+| `PUT`, `DELETE /csi/v1/volumes/{name}/initiators/{iqn}` | allow one more host on the volume, or stop allowing it, which closes its session |
+
+### What protects the volume API
+
+- Every call carries `Authorization: Bearer <token>`. The token is read from a file that must be readable by its owner only, and holds 32 to 512 characters.
+- The API only reaches objects named `pvc-` followed by 1 to 59 lower-case letters, digits or dashes. It cannot read, change or delete what was created in Drive.
+- It listens on a loopback address only, on a listener that serves nothing else. nginx publishes it under `/unas-iscsi/csi/v1/`, with `nas/nginx/shared-runnable-iscsi-csi.conf`.
+- Every change is recorded like the changes made from Drive.
+
+**Warning.** Whoever holds the token creates and deletes volumes from the network, without a UniFi OS account. The targets of the volumes have no CHAP: a host of the network that takes the IQN of an allowed node can attach the volume. LIO accepts several hosts on one volume: keeping a volume on one node at a time is the job of the driver.
+
+### Enable the volume API by hand
+
+This is how it was enabled on the test NAS. Run as root on the NAS.
+
+**1. The token**
+
+```bash
+umask 077 && openssl rand -hex 32 > /persistent/unas-iscsi/csi-token
+```
+
+**2. The two options of the service**
+
+Create `/etc/systemd/system/unas-iscsid.service.d/10-csi.conf`. It repeats the command of `unas-iscsid.service`, with the pool identifier of the NAS, and adds the last two lines:
+
+```ini
+[Service]
+ExecStart=
+ExecStart=/persistent/unas-iscsi/ui/unas-iscsid \
+    -listen 127.0.0.1:16090 \
+    -record /persistent/unas-iscsi/ui/exchanges.jsonl \
+    -pool-id <pool-uuid> \
+    -write-roles owner \
+    -lun-dir /mnt/iscsi \
+    -helper /persistent/unas-iscsi/ui/lio_apply.py \
+    -csi-listen 127.0.0.1:16091 \
+    -csi-token-file /persistent/unas-iscsi/csi-token
+```
+
+```bash
+systemctl daemon-reload && systemctl restart unas-iscsid
+```
+
+**3. The nginx rule**
+
+```bash
+install -m 0644 /persistent/unas-iscsi/nginx/shared-runnable-iscsi-csi.conf /data/unifi-core/config/http/ && nginx -t && nginx -s reload
+```
+
+A call without the token must then be refused:
+
+```bash
+curl -sk -o /dev/null -w '%{http_code}\n' https://127.0.0.1/unas-iscsi/csi/v1/volumes/pvc-check
+```
+
+```
+401
+```
+
+What this activation does not do:
+
+- `nginx.service` empties its rules directory each time it starts, and `nginx-apply.sh` does not put this rule back: after a restart of nginx or of the NAS, do step 3 again.
+- `/etc` is expected to be reset by a firmware update: do step 2 again.
+- `uninstall.sh` removes the rule and the token, not the file of step 2. Remove that file before a new installation: with it and without the token, the service does not start.
+
+To close the API: remove the rule from `/data/unifi-core/config/http/` and reload nginx, then move the file of step 2 away and run `systemctl daemon-reload && systemctl restart unas-iscsid`.
+
+### What was tested with Kubernetes
+
+On the test NAS, with a CSI driver on a Talos Kubernetes cluster (2026-12-24): a volume created from a PersistentVolumeClaim, attached and mounted on a node, then on another one, the allowed host following the node; a call without token refused. Not tested: the deletion of a volume by the driver, a restart of the NAS or of a node while a volume is attached.
+
 ## Parameters
 
 ### `nas/settings.env`
@@ -541,6 +623,9 @@ The first argument is the SSH destination. Any further argument is passed to `ss
 | `-lun-dir` | `/mnt/iscsi` | directory of the image files |
 | `-helper` | `/persistent/unas-iscsi/ui/lio_apply.py` | script that applies the changes |
 | `-s3-settings` | `/persistent/unas-iscsi/settings.env` | settings file that names the shared drive, the port and the hosts of the S3 server, for the S3 page |
+| `-csi-listen` | none | loopback address of the volume API for Kubernetes; empty: the API is off |
+| `-csi-token-file` | none | private file that holds the token of the CSI driver |
+| `-csi-iqn-base` | `iqn.2026-12.lan.unas` | IQN prefix of the targets of the Kubernetes volumes |
 | `-s3-dir` | `/persistent/unas-iscsi/s3` | directory of the certificate and the key pairs of the S3 server, for the S3 page |
 
 The service only receives calls that nginx has authenticated with the UniFi OS session. A change also requires an allowed role and the CSRF token of the session. The unit installed by `install.sh` allows the role `owner`.
