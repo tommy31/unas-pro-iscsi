@@ -1,5 +1,5 @@
 #!/bin/bash
-# Remove the optional secrets vault from the NAS: the units of OpenBao, of its data and of the Secrets API,
+# Remove the optional secrets vault from the NAS: the units of OpenBao, of its data, of the Secrets API and of the restore,
 # their binaries, the configuration of the vault and the nginx rule of the Secrets API.
 # Usage: bash /persistent/unas-kit/secrets-uninstall.sh --keep-data | --delete-data
 #   --keep-data    the subvolume @secrets of the pool, the key of the vault, its certificate, init.json and the
@@ -16,7 +16,9 @@ VAULT=$SECRETS/vault
 SUBVOLUME=@secrets
 STORE=/mnt/secrets
 MOUNT_UNIT=mnt-secrets.mount
-UNITS="unas-secretsd.service unas-bao.service"
+UNITS="unas-secrets-restore.path unas-secretsd.service unas-bao.service"
+# Started by the path unit above, never enabled: it is only stopped and removed.
+RESTORE_UNIT=unas-secrets-restore.service
 NGINX_UNIT=unas-kit-nginx.service
 USERS="unas-secrets unas-bao"
 # What secrets-install.sh creates outside the directory of the vault, and that only --delete-data removes.
@@ -48,9 +50,14 @@ check_storage() {
     [ -b "$DEVICE" ] || fail "cannot find the block device of $volume (got '$DEVICE')"
 }
 
-# Stop the two services, keep them from starting at boot, and remove their units.
+# Stop the services and the watch of the restore directory, keep them from starting at boot, and remove their units.
 remove_units() {
     local unit removed=no
+    if [ -e "$UNITDIR/$RESTORE_UNIT" ]; then
+        systemctl stop "$RESTORE_UNIT" || fail "cannot stop $RESTORE_UNIT; nothing more was removed, check: systemctl status $RESTORE_UNIT"
+        rm -f -- "$UNITDIR/$RESTORE_UNIT"
+        removed=yes
+    fi
     for unit in $UNITS; do
         [ -e "$UNITDIR/$unit" ] || continue
         systemctl disable --now "$unit" || fail "cannot stop $unit; nothing more was removed, check: systemctl status $unit"
@@ -87,9 +94,9 @@ withdraw_nginx_rule() {
     log "nginx rule of the Secrets API withdrawn"
 }
 
-# Remove the binaries and the configuration: secrets-install.sh brings them back.
+# Remove the binaries, the configuration and the restore directory: secrets-install.sh brings them back.
 remove_programs() {
-    rm -rf -- "${SECRETS:?}/bin"
+    rm -rf -- "${SECRETS:?}/bin" "${SECRETS:?}/restore"
     rm -f -- "$SECRETS/bao.hcl"
 }
 

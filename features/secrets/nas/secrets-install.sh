@@ -9,6 +9,8 @@
 # The first run creates the subvolume, the key that opens the vault, the vault itself, its "kv" mount, and the
 # token of the Secrets API. It writes the recovery key and the root token to init.json: move that file off the NAS.
 # A later run keeps all of them, and restarts the two services.
+# When the pool holds a vault and its key is not on this NAS (persistent partition lost or replaced), no key is
+# created: the Secrets API is installed alone, and its page asks for the backup file to bring the key back.
 # Nothing is created before every check has passed. Safe to run again, for example after a firmware update.
 set -euo pipefail
 
@@ -33,6 +35,10 @@ KEY=$VAULT/tls.key
 SUBVOLUME=@secrets
 STORE=/mnt/secrets
 DATA=$STORE/data
+# Where the Secrets API leaves an uploaded backup, and the units that take it from there as root.
+RESTORE=$SECRETS/restore
+RESTORE_PATH_UNIT=unas-secrets-restore.path
+RESTORE_UNIT=unas-secrets-restore.service
 MOUNT_UNIT=mnt-secrets.mount
 VAULT_UNIT=unas-bao.service
 API_UNIT=unas-secretsd.service
@@ -71,6 +77,8 @@ LISTEN_ADDRESS=
 SAN=
 WORK=
 TOP=
+# "yes" when the pool holds a vault whose key is missing: the installation then waits for a backup.
+WAITING=no
 
 # Print an informational line.
 log() { echo "unas-secrets: $*"; }
@@ -173,7 +181,8 @@ check_system() {
         command -v "$tool" >/dev/null || fail "$tool not found; this NAS is not supported"
     done
     [ "$(uname -m)" = aarch64 ] || fail "this script installs the arm64 build of OpenBao; this machine is $(uname -m)"
-    for name in "units/$MOUNT_UNIT" "units/$VAULT_UNIT" "units/$API_UNIT" ui/unas-secretsd; do
+    for name in "units/$MOUNT_UNIT" "units/$VAULT_UNIT" "units/$API_UNIT" "units/$RESTORE_PATH_UNIT" "units/$RESTORE_UNIT" \
+        secrets-restore.sh ui/unas-secretsd; do
         [ -r "$BASE/$name" ] || fail "missing $BASE/$name; build unas-secretsd and copy the files again with deploy.sh (see features/secrets/README.md)"
     done
     # The nginx rule of the Secrets API is put in place by the unit of the kit, at each start of nginx.
@@ -320,19 +329,19 @@ mount_storage() {
     install -d -m 0700 "$DATA"
 }
 
-# Stop when the pool holds a vault whose key is not here. A new key must never be drawn then: it would not
-# open the data.
+# Tell the rest of the script to wait for a backup when the pool holds a vault whose key is not here.
+# A new key must never be drawn then: it would not open the data.
 check_key() {
     [ -n "$(ls -A "$DATA")" ] || return 0
-    [ -s "$SEAL_KEY" ] || fail "the subvolume $SUBVOLUME holds a vault and $SEAL_KEY is missing; the vault cannot be opened without that key: put it back from your copy (owner $VAULT_USER, mode 600), then run again"
+    [ -s "$SEAL_KEY" ] || WAITING=yes
 }
 
 # Create the key of the vault, its certificate and its configuration. What exists is kept.
 install_vault_files() {
     # Every file created below is reserved to its owner.
     umask 077
-    install -d -m 0700 "$VAULT"
-    if [ ! -e "$SEAL_KEY" ]; then
+    install -d -m 0750 "$VAULT"
+    if [ "$WAITING" = no ] && [ ! -e "$SEAL_KEY" ]; then
         openssl rand -out "$SEAL_KEY" 32 || fail "openssl could not draw the key of the vault"
         log "key of the vault created: $SEAL_KEY"
     fi
@@ -342,13 +351,21 @@ install_vault_files() {
     write_config
     # A firmware update may give the user another number: the files follow the name.
     chown -R "$VAULT_USER:$VAULT_USER" "$VAULT" "$DATA"
+    # The Secrets API reads the key, and nothing else of the vault, to give it in a backup.
+    chgrp "$API_USER" "$VAULT"
+    if [ -e "$SEAL_KEY" ]; then
+        chgrp "$API_USER" "$SEAL_KEY"
+        chmod 0640 "$SEAL_KEY"
+    fi
+    install -d -m 0700 -o "$API_USER" -g "$API_USER" "$RESTORE"
 }
 
-# Copy the two units to systemd and make them start at boot.
+# Copy the units to systemd, make them start at boot, and start the watch of the restore directory.
 install_units() {
-    install -m 0644 "$BASE/units/$VAULT_UNIT" "$BASE/units/$API_UNIT" "$UNITDIR/"
+    install -m 0644 "$BASE/units/$VAULT_UNIT" "$BASE/units/$API_UNIT" "$BASE/units/$RESTORE_PATH_UNIT" "$BASE/units/$RESTORE_UNIT" "$UNITDIR/"
     systemctl daemon-reload
-    systemctl enable "$VAULT_UNIT" "$API_UNIT"
+    systemctl enable "$VAULT_UNIT" "$API_UNIT" "$RESTORE_PATH_UNIT"
+    systemctl start "$RESTORE_PATH_UNIT" || fail "cannot watch $RESTORE for an uploaded backup; check: systemctl status $RESTORE_PATH_UNIT"
 }
 
 # Wait until the address answers over HTTP, whatever the answer. On a timeout the log of the unit is named.
@@ -425,6 +442,22 @@ apply_nginx_rule() {
         || fail "nginx did not take the rule of the Secrets API; see $NGINX_STATE and: journalctl -u $NGINX_UNIT"
 }
 
+# Start the Secrets API and put its nginx rule in place.
+start_api() {
+    systemctl restart "$API_UNIT"
+    wait_for "http://127.0.0.1:$API_PORT/" "$API_UNIT"
+    apply_nginx_rule
+}
+
+# Leave the vault stopped and start the Secrets API alone: its page asks for the backup, and the restore
+# units put the key back and start the vault.
+wait_for_backup() {
+    systemctl stop "$VAULT_UNIT"
+    start_api
+    log "the subvolume $SUBVOLUME holds a vault and its key $SEAL_KEY is missing: no key was created and the vault is stopped"
+    log "reload Drive, open its Secrets page and upload the backup file of this vault; or put the key back from your copy (owner $VAULT_USER, group $API_USER, mode 640), then run again"
+}
+
 # Check everything, then create what is missing, start the vault, prepare it and start the Secrets API.
 main() {
     [ $# -eq 0 ] || fail "usage: secrets-install.sh (no argument)"
@@ -439,6 +472,10 @@ main() {
     check_key
     install_vault_files
     install_units
+    if [ "$WAITING" = yes ]; then
+        wait_for_backup
+        return 0
+    fi
     systemctl restart "$VAULT_UNIT"
     wait_for "$BAO_ADDR/v1/sys/seal-status" "$VAULT_UNIT"
     initialize_vault
@@ -446,12 +483,10 @@ main() {
     [ -e "$TOKEN" ] || configure_vault
     # A firmware update may give the user another number: the file follows the name.
     chown "$API_USER:$API_USER" "$TOKEN"
-    systemctl restart "$API_UNIT"
-    wait_for "http://127.0.0.1:$API_PORT/" "$API_UNIT"
-    apply_nginx_rule
+    start_api
     log "vault and Secrets API started; reload Drive and open its Secrets page"
     [ ! -e "$INIT" ] || log "move $INIT to a safe place off the NAS: it holds the recovery key and the root token of the vault"
-    log "keep a copy of $SEAL_KEY off the NAS: without it the data of the vault cannot be opened"
+    log "download the backup from the Secrets page (Vault, Download Backup) and keep it off the NAS: without the key it holds, the data of the vault cannot be opened"
     [ -z "$LISTEN_ADDRESS" ] || log "the clients reach the vault at https://$LISTEN_ADDRESS:$SECRETS_PORT with the certificate $CERT"
 }
 
