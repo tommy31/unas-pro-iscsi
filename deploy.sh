@@ -60,10 +60,10 @@ SSH_OPTIONS=("$@")
 
 [ -r "$SETTINGS" ] || fail "missing platform/nas/settings.env; copy platform/nas/settings.env.example to it and set POOL_UUID"
 collect
-[ -x "$HERE/out/ui/unas-iscsid" ] || fail "missing out/ui/unas-iscsid; build the service first (see README)"
+[ -x "$HERE/out/ui/unas-iscsid" ] || fail "missing out/ui/unas-iscsid; build the service first (see docs/installation.md)"
 KERNEL=$(remote uname -r) || fail "cannot run a command on $TARGET over SSH"
 MODULES=$HERE/out/modules/$KERNEL
-[ -r "$MODULES/SHA256SUMS" ] || fail "no modules built for the kernel of the NAS ($KERNEL) in out/modules; run features/iscsi/modules/build.sh (see README)"
+[ -r "$MODULES/SHA256SUMS" ] || fail "no modules built for the kernel of the NAS ($KERNEL) in out/modules; run features/iscsi/modules/build.sh (see docs/installation.md)"
 
 remote "mkdir -p '$BASE' && chmod 700 '$BASE' && mkdir -p '$BASE/ui' '$BASE/modules/$KERNEL'"
 send "$BASE" "${MEMBERS[@]}" -C "$(dirname "$SETTINGS")" settings.env
