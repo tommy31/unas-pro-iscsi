@@ -17,7 +17,7 @@ kit.define("pages/s3/ConnectionDetails", function (drive) {
   var CopyButton = drive.use("pages/s3/CopyButton");
   // The lines of the card, one under the other.
   var Lines = parts.styled.div.withConfig({ displayName: "UnasKitS3ConnectionDetails__Lines" })(["display:flex;flex-direction:column;gap:12px;"]);
-  var SECRET = "Kept on the NAS in /persistent/unas-iscsi/s3/auth.env, next to its ID. This page never shows it.";
+  var SECRET = "Kept on the NAS in /persistent/unas-kit/s3/auth.env, next to its ID. This page never shows it.";
 
   // Draws one line: a label, then its value, with a button that copies it when asked.
   function line(label, value, copied) {

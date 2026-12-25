@@ -45,7 +45,7 @@ docker run --rm --platform linux/arm64 -v "$PWD/from-unas:/in:ro" -v "$PWD/out:/
 **4. Workstation: build the service and the interface override.** Both are written to `out/ui/`.
 
 ```bash
-mkdir -p out/ui && docker run --rm -v "$PWD/server:/src:ro" -v "$PWD/out/ui:/out" golang:1 sh -c 'cp -r /src /tmp/s && cd /tmp/s && CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o /out/unas-iscsid .'
+mkdir -p out/ui && docker run --rm -v "$PWD/server:/src:ro" -v "$PWD/out/ui:/out" golang:1 sh -c 'cp -r /src /tmp/s && cd /tmp/s && CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o /out/unas-kitd .'
 docker run --rm -v "$PWD:/repo" node:22-alpine node /repo/ui/build.js
 ```
 
@@ -71,19 +71,19 @@ ssh "$NAS" 'apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y 
 **8. NAS: create the LUN storage, once.** It creates the subvolume `@iscsi` and does not touch the one Drive uses.
 
 ```bash
-ssh "$NAS" 'bash /persistent/unas-iscsi/create-lun-storage.sh'
+ssh "$NAS" 'bash /persistent/unas-kit/create-lun-storage.sh'
 ```
 
 **9. NAS: install and start.** The script checks its preconditions before it changes anything.
 
 ```bash
-ssh "$NAS" 'bash /persistent/unas-iscsi/install.sh'
+ssh "$NAS" 'bash /persistent/unas-kit/install.sh'
 ```
 
 **10. Check.** Expected: six times `active`, then `/volume/<pool identifier>` and `/mnt/iscsi`, then the nginx rules by group: `screens active`, `extension active` with the main script of Drive, `kubernetes off`, `secrets off`. If the `/volume/` line is missing, see [Recovery](#recovery).
 
 ```bash
-ssh "$NAS" 'systemctl is-active usd unifi-drive unas-iscsi-modules rtslib-fb-targetctl unas-iscsid unas-iscsi-nginx; findmnt -rn -t btrfs -o TARGET; cat /run/unas-iscsi-nginx.state'
+ssh "$NAS" 'systemctl is-active usd unifi-drive unas-iscsi-modules rtslib-fb-targetctl unas-kitd unas-kit-nginx; findmnt -rn -t btrfs -o TARGET; cat /run/unas-kit-nginx.state'
 ```
 
 Reload Drive in the browser: an iSCSI entry appears in its menu. Then reboot the NAS once and run the check again. After a boot, the iSCSI menu can take about a minute and a half to come back.
@@ -94,17 +94,17 @@ Reload Drive in the browser: an iSCSI entry appears in its menu. Then reboot the
 
 The kit depends on one answer of Drive, on the calls of its iSCSI screens and on its manifest, which names its main script. A new name for that script needs nothing: the nginx rules are applied again when the manifest changes. When an update changes something else, the iSCSI menu or what the kit adds to the screens disappears, or the screens show errors. The targets keep serving. For what the kit adds, the console of the browser names the file concerned: see [Drive interface override](drive-ui.md#how-to-change-it).
 
-`/run/unas-iscsi-nginx.state` holds one line per group of rules (`screens`, `extension`, `kubernetes`, `secrets`):
+`/run/unas-kit-nginx.state` holds one line per group of rules (`screens`, `extension`, `kubernetes`, `secrets`):
 
 | State | Meaning |
 |---|---|
 | `active` | in place |
 | `off` | not asked for: the volume API is not enabled, or the secrets vault is not installed |
-| `refused` | `nginx -t` refused it. It was withdrawn alone and kept in `/persistent/unas-iscsi/rejected/` |
+| `refused` | `nginx -t` refused it. It was withdrawn alone and kept in `/persistent/unas-kit/rejected/` |
 | `failed` | something it needs is missing; the line says what |
 | `skipped` | it needs a group that is not in place |
 
-With a group `refused` or `failed`, `unas-iscsi-nginx.service` is failed: `journalctl -u unas-iscsi-nginx` gives the answer of nginx. `systemctl restart unas-iscsi-nginx` applies the rules again.
+With a group `refused` or `failed`, `unas-kit-nginx.service` is failed: `journalctl -u unas-kit-nginx` gives the answer of nginx. `systemctl restart unas-kit-nginx` applies the rules again.
 
 ### After a firmware update
 
@@ -119,7 +119,7 @@ Experimental. A firmware update is expected to reset `/etc` and the installed pa
 If the Drive volume is not mounted after a reboot, keep the iSCSI stack from starting and reboot. The LUN images and the saved targets stay on disk.
 
 ```bash
-ssh "$NAS" 'systemctl disable rtslib-fb-targetctl.service unas-iscsid.service unas-iscsi-nginx.service unas-iscsi-drive-watch.path && reboot'
+ssh "$NAS" 'systemctl disable rtslib-fb-targetctl.service unas-kitd.service unas-kit-nginx.service unas-kit-drive-watch.path && reboot'
 ```
 
 ### Uninstall
@@ -127,11 +127,11 @@ ssh "$NAS" 'systemctl disable rtslib-fb-targetctl.service unas-iscsid.service un
 Disconnect every iSCSI host first, and remove the [S3 server](../features/s3/README.md) and the [secrets vault](../features/secrets/README.md) if they are installed. Then choose what happens to the LUN images:
 
 ```bash
-ssh "$NAS" 'bash /persistent/unas-iscsi/uninstall.sh --keep-luns'     # the subvolume @iscsi and its images stay
-ssh "$NAS" 'bash /persistent/unas-iscsi/uninstall.sh --delete-luns'   # every LUN image is lost, with no way back
+ssh "$NAS" 'bash /persistent/unas-kit/uninstall.sh --keep-luns'     # the subvolume @iscsi and its images stay
+ssh "$NAS" 'bash /persistent/unas-kit/uninstall.sh --delete-luns'   # every LUN image is lost, with no way back
 ```
 
-The script checks that no host is connected and that removing the packages removes nothing else, and changes nothing if a check fails. It removes the nginx rules, the service, the targets, the mount, the kernel modules, the units, the packages and `/persistent/unas-iscsi/`. It does not touch Drive, SMB, NFS or the SSH access.
+The script checks that no host is connected and that removing the packages removes nothing else, and changes nothing if a check fails. It removes the nginx rules, the service, the targets, the mount, the kernel modules, the units, the packages and `/persistent/unas-kit/`. It does not touch Drive, SMB, NFS or the SSH access.
 
 On a NAS where the files were never copied, send the script over SSH. This form only supports `--keep-luns`:
 
@@ -145,9 +145,9 @@ ssh "$NAS" 'bash -s -- --keep-luns' < platform/nas/uninstall.sh
 - Never run `apt upgrade` on the NAS: it would replace packages that Ubiquiti provides.
 - Do not stop `rtslib-fb-targetctl.service` on a NAS in service: it removes every target from the kernel and cuts the connected hosts.
 - `uninstall.sh --delete-luns` cannot be undone.
-- From the Drive screens, only the UniFi OS role `owner` makes changes (`-write-roles` in `platform/nas/units/unas-iscsid.service`).
+- From the Drive screens, only the UniFi OS role `owner` makes changes (`-write-roles` in `platform/nas/units/unas-kitd.service`).
 - Only the role `owner` reads the service from Drive too (`-read-roles`, which defaults to `owner`): the LUNs, the hosts, the snapshots, the dashboard figures and the S3 page. Another user of Drive sees "Unavailable" where the kit adds figures.
-- Each change made from Drive is in the journal of the service, with its user, its method and its path, never its content: `journalctl -u unas-iscsid | grep 'INFO applied'`.
+- Each change made from Drive is in the journal of the service, with its user, its method and its path, never its content: `journalctl -u unas-kitd | grep 'INFO applied'`.
 
 ## Settings
 

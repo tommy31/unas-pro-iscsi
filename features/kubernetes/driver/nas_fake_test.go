@@ -20,7 +20,7 @@ type forcedAnswer struct {
 	body   string
 }
 
-// fakeNAS implements the volume API of unas-iscsid in memory, exactly as the
+// fakeNAS implements the volume API of unas-kitd in memory, exactly as the
 // driver expects it: it is the executable form of the contract.
 type fakeNAS struct {
 	mu      sync.Mutex
@@ -121,7 +121,7 @@ func (f *fakeNAS) stored(name string) (volume, bool) {
 	return *vol, true
 }
 
-// fakeError answers with the error envelope of unas-iscsid.
+// fakeError answers with the error envelope of unas-kitd.
 func fakeError(w http.ResponseWriter, status int, code, msg string) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)

@@ -35,7 +35,7 @@ fake() {
 new_case() {
     local name
     ROOT=$(mktemp -d)
-    BASE=$ROOT/persistent/unas-iscsi
+    BASE=$ROOT/persistent/unas-kit
     S3DIR=$BASE/s3
     UNITDIR=$ROOT/etc/systemd/system
     OBJECT=$ROOT/volume/$UUID/.srv/.unifi-drive/s3/.data/buckets/backups/object.bin
@@ -44,7 +44,7 @@ new_case() {
     BIN=$ROOT/bin
     mkdir -p "$S3DIR" "$UNITDIR" "$(dirname "$OBJECT")" "$STATE" "$BIN"
     echo "object" > "$OBJECT"
-    touch "$BASE/settings.env" "$BASE/s3-install.sh" "$UNITDIR/$UNIT" "$UNITDIR/unas-iscsid.service"
+    touch "$BASE/settings.env" "$BASE/s3-install.sh" "$UNITDIR/$UNIT" "$UNITDIR/unas-kitd.service"
     for name in tls.crt tls.key auth.env; do
         touch "$S3DIR/$name"
     done
@@ -80,7 +80,7 @@ before() {
 nothing_removed() { [ -e "$UNITDIR/$UNIT" ] && [ -e "$S3DIR/tls.crt" ] && [ -e "$S3DIR/tls.key" ] && [ -e "$S3DIR/auth.env" ]; }
 
 # Tell whether what does not belong to the S3 server is untouched: the objects, the iSCSI unit, the settings.
-rest_untouched() { grep -qx object "$OBJECT" && [ -e "$UNITDIR/unas-iscsid.service" ] && [ -e "$BASE/settings.env" ] && [ -e "$BASE/s3-install.sh" ]; }
+rest_untouched() { grep -qx object "$OBJECT" && [ -e "$UNITDIR/unas-kitd.service" ] && [ -e "$BASE/settings.env" ] && [ -e "$BASE/s3-install.sh" ]; }
 
 [ "$(id -u)" -eq 0 ] || { echo "run as root, in a container (see the header)"; exit 2; }
 [ -r "$NAS/s3-uninstall.sh" ] || { echo "$NAS/s3-uninstall.sh not found"; exit 2; }

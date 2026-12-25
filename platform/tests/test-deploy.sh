@@ -1,12 +1,12 @@
 #!/bin/bash
 # Test deploy.sh against a fake ssh that runs the remote commands in this container, which plays the NAS.
 # Each case deploys from its own copy of the repository.
-# Usage (deploy.sh writes to /persistent/unas-iscsi, so run it in a disposable container):
+# Usage (deploy.sh writes to /persistent/unas-kit, so run it in a disposable container):
 #   docker run --rm -v "$PWD:/repo:ro" debian:trixie bash /repo/platform/tests/test-deploy.sh
 set -uo pipefail
 
 REPO=$(cd "$(dirname "$0")/../.." && pwd)
-BASE=/persistent/unas-iscsi
+BASE=/persistent/unas-kit
 KERNEL=$(uname -r)
 SCRIPTS="install.sh load-modules.sh nginx-apply.sh create-lun-storage.sh uninstall.sh s3-install.sh s3-uninstall.sh secrets-install.sh secrets-uninstall.sh"
 failures=0
@@ -34,8 +34,8 @@ new_case() {
     cp -R "$REPO/platform" "$REPO/features" "$TREE/"
     printf 'POOL_UUID=11111111-2222-3333-4444-555555555555\n' > "$TREE/platform/nas/settings.env"
     chmod 644 "$TREE/platform/nas/settings.env"
-    printf '#!/bin/sh\n' > "$TREE/out/ui/unas-iscsid"
-    chmod 755 "$TREE/out/ui/unas-iscsid"
+    printf '#!/bin/sh\n' > "$TREE/out/ui/unas-kitd"
+    chmod 755 "$TREE/out/ui/unas-kitd"
     # What ui/build.js makes: deploy.sh copies the script and its mark as they are.
     echo "// override of $TREE" > "$TREE/out/ui/unas-kit-override.js"
     (cd "$TREE/out/ui" && sha256sum unas-kit-override.js > unas-kit-override.js.sha256)
@@ -119,9 +119,9 @@ check "ssh never called" ssh_untouched
 
 echo "== service binary not built"
 new_case
-mv "$TREE/out/ui/unas-iscsid" "$TREE/binary.moved"
+mv "$TREE/out/ui/unas-kitd" "$TREE/binary.moved"
 run_deploy root@nas
-check "stops, names the binary" failed_with "out/ui/unas-iscsid"
+check "stops, names the binary" failed_with "out/ui/unas-kitd"
 check "ssh never called" ssh_untouched
 
 echo "== interface override not built"
@@ -166,7 +166,7 @@ check "binary of the Secrets API not copied: it was not built" test ! -e "$BASE/
 check "settings readable by root only" root_with_mode "$BASE/settings.env" 600
 check "settings are the ones of the repository" cmp -s "$TREE/platform/nas/settings.env" "$BASE/settings.env"
 check "units and nginx rules copied" units_and_rules_deployed
-check "service binary executable" root_with_mode "$BASE/ui/unas-iscsid" 755
+check "service binary executable" root_with_mode "$BASE/ui/unas-kitd" 755
 check "interface override copied with its mark" bash -c "cmp -s '$TREE/out/ui/unas-kit-override.js' '$BASE/ui/unas-kit-override.js' && cd '$BASE/ui' && sha256sum --quiet -c unas-kit-override.js.sha256"
 check "LIO helper copied" cmp -s "$TREE/features/iscsi/nas/ui/lio_apply.py" "$BASE/ui/lio_apply.py"
 check "Python cache not copied" test ! -e "$BASE/ui/__pycache__"
@@ -193,13 +193,13 @@ check "stops, says the files do not match" failed_with "do not match"
 echo "== copy again over an installation whose service is running"
 new_case
 echo "saved targets" > "$BASE/saveconfig.json"
-cp /bin/sleep "$BASE/ui/unas-iscsid"
-"$BASE/ui/unas-iscsid" 300 &
+cp /bin/sleep "$BASE/ui/unas-kitd"
+"$BASE/ui/unas-kitd" 300 &
 RUNNING=$!
 run_deploy root@nas
 check "exit status 0" succeeded
 check "modules replaced, checksums match" modules_deployed
-check "binary of the running service replaced" cmp -s "$TREE/out/ui/unas-iscsid" "$BASE/ui/unas-iscsid"
+check "binary of the running service replaced" cmp -s "$TREE/out/ui/unas-kitd" "$BASE/ui/unas-kitd"
 check "the running service was not stopped" kill -0 "$RUNNING"
 check "saved target configuration kept" grep -q "saved targets" "$BASE/saveconfig.json"
 kill "$RUNNING"

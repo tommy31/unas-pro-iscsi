@@ -1,5 +1,5 @@
 #!/bin/bash
-# Test the API of the S3 page for real: unas-iscsid, built from server/, talks to the rclone release the NAS
+# Test the API of the S3 page for real: unas-kitd, built from server/, talks to the rclone release the NAS
 # ships, started with the options of features/s3/nas/units/unas-s3.service, and curl plays nginx and the page.
 # Usage, from the root of the repository (the container is disposable):
 #   docker build -q -t unas-s3-page-test -f features/s3/tests/s3-page.Dockerfile features/s3/tests
@@ -78,7 +78,7 @@ prepare() {
     printf 'S3_SHARE=S3\nS3_PORT=%s\nS3_HOSTS=unas.test,127.0.0.1\n' "$PORT" > "$WORK/settings.env"
 }
 
-# Start rclone with the options of the unit, on the test folder, and unas-iscsid built from the repository.
+# Start rclone with the options of the unit, on the test folder, and unas-kitd built from the repository.
 start() {
     local line
     line=$(grep -m 1 '^ExecStart=' "$UNIT") || need "no ExecStart in $UNIT"
@@ -91,11 +91,11 @@ start() {
     (. "$WORK/s3/auth.env" && export RCLONE_AUTH_KEY && exec $line) > "$WORK/rclone.log" 2>&1 &
     RCLONE_PID=$!
     wait_port "$PORT" || { cat "$WORK/rclone.log"; need "rclone did not start"; }
-    "$WORK/unas-iscsid" -listen 127.0.0.1:16090 -configfs "$WORK/configfs" \
+    "$WORK/unas-kitd" -listen 127.0.0.1:16090 -configfs "$WORK/configfs" \
         -pool-id 11111111-2222-3333-4444-555555555555 -write-roles owner -lun-dir "$WORK/luns" -helper "$WORK/helper.py" \
         -s3-settings "$WORK/settings.env" -s3-dir "$WORK/s3" > "$WORK/service.log" 2>&1 &
     SERVICE_PID=$!
-    wait_port 16090 || { cat "$WORK/service.log"; need "unas-iscsid did not start"; }
+    wait_port 16090 || { cat "$WORK/service.log"; need "unas-kitd did not start"; }
 }
 
 # Stop what the test started.
@@ -155,7 +155,7 @@ check_transfers() {
     check "upload $BIG_MIB MiB" answers 200 "\"bytes\":$((BIG_MIB << 20))" owner PUT 'buckets/page-test/object?key=big.bin' --data-binary "@$WORK/big.bin"
     check "the large object has the same content" same_content "$WORK/big.bin" "$ROOT/page-test/big.bin"
     after=$(peak_mib "$SERVICE_PID")
-    echo "     memory peak of unas-iscsid: $before MiB before, $after MiB after"
+    echo "     memory peak of unas-kitd: $before MiB before, $after MiB after"
     check "the service did not hold the object in memory" test "$((after - before))" -lt $((BIG_MIB / 2))
     head -c $((SLOW_SECONDS << 20)) /dev/urandom > "$WORK/slow.bin"
     check "an upload that lasts $SLOW_SECONDS s is not cut" answers 200 "\"bytes\":$((SLOW_SECONDS << 20))" owner PUT 'buckets/page-test/object?key=slow.bin' --limit-rate 1M --data-binary "@$WORK/slow.bin"
@@ -199,7 +199,7 @@ ROOT=$WORK/root
 trap stop EXIT
 # The repository is mounted read-only: the service is built from a copy.
 cp -R "$REPO/server" "$WORK/src" || need "cannot copy $REPO/server"
-(cd "$WORK/src" && go build -o "$WORK/unas-iscsid" .) || need "unas-iscsid does not build"
+(cd "$WORK/src" && go build -o "$WORK/unas-kitd" .) || need "unas-kitd does not build"
 prepare
 start
 rclone version | head -n 1

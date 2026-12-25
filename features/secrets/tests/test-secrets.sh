@@ -9,7 +9,7 @@
 set -uo pipefail
 
 NAS=$(cd "$(dirname "$0")/../nas" && pwd)
-BASE=/persistent/unas-iscsi
+BASE=/persistent/unas-kit
 SECRETS=/persistent/unas-secrets
 VAULT=$SECRETS/vault
 STORE=/mnt/secrets
@@ -19,7 +19,7 @@ IMAGE=/var/pool.img
 # The stand-in for systemctl reads the device of the pool here.
 POOL=/run/pool-device
 UNITDIR=/etc/systemd/system
-STATE=/run/unas-iscsi-nginx.state
+STATE=/run/unas-kit-nginx.state
 ARCHIVE=/var/cache/openbao.tar.gz
 SHIM=/run/shim
 BAO=$SECRETS/bin/bao
@@ -91,12 +91,12 @@ case $1 in
                 [ "$(stat -c '%U %a' /persistent/unas-secrets/secretsd-token)" = "unas-secrets 600" ] || exit 1
                 start "$2" unas-secrets /persistent/unas-secrets/bin/unas-secretsd
                 ;;
-            unas-iscsi-nginx.service)
+            unas-kit-nginx.service)
                 [ ! -e "$SHIM/nginx-fails" ] || exit 1
                 if [ -e /etc/systemd/system/unas-secretsd.service ] && [ ! -e "$SHIM/nginx-refuses" ]; then
-                    echo "secrets active" > /run/unas-iscsi-nginx.state
+                    echo "secrets active" > /run/unas-kit-nginx.state
                 else
-                    echo "secrets off" > /run/unas-iscsi-nginx.state
+                    echo "secrets off" > /run/unas-kit-nginx.state
                 fi
                 ;;
         esac
@@ -155,7 +155,7 @@ new_case() {
     cp "$NAS/secrets-uninstall.sh" "$BASE/"
     printf '#!/bin/sh\nexec python3 -m http.server --bind 127.0.0.1 16092\n' > "$BASE/ui/unas-secretsd"
     chmod 755 "$BASE/ui/unas-secretsd"
-    touch "$UNITDIR/unas-iscsi-nginx.service"
+    touch "$UNITDIR/unas-kit-nginx.service"
     write_settings "${1-127.0.0.2,unas.lan}" "${2-8443}"
 }
 
@@ -224,7 +224,7 @@ trap release_pool EXIT
 
 echo "== the kit is not installed"
 new_case
-rm "$UNITDIR/unas-iscsi-nginx.service"
+rm "$UNITDIR/unas-kit-nginx.service"
 run_install
 check "stops, names install.sh" failed_with "install.sh"
 check "nothing changed" nothing_changed
@@ -322,7 +322,7 @@ check "token writes a secret" as_api kv put -mount=kv demo value=kept
 check "token reads it" [ "$(as_api kv get -mount=kv -field=value demo)" = kept ]
 check "token cannot read the policies" bash -c "! BAO_TOKEN=\$(cat $SECRETS/secretsd-token) $BAO policy list > /dev/null 2>&1"
 check "Secrets API started" curl -s -o /dev/null http://127.0.0.1:16092/
-check "nginx rules applied again" grep -qx "restart unas-iscsi-nginx.service" "$SHIM/calls"
+check "nginx rules applied again" grep -qx "restart unas-kit-nginx.service" "$SHIM/calls"
 check "HTTPS listener answers for the address" curl -sf -o /dev/null --cacert "$VAULT/tls.crt" https://127.0.0.2:8443/v1/sys/seal-status
 check "HTTPS listener answers for the name" answers_over_tls unas.lan
 check "no plain HTTP on the HTTPS listener" bash -c "! curl -sf -o /dev/null http://127.0.0.2:8443/v1/sys/seal-status"
@@ -392,7 +392,7 @@ check "services stopped" bash -c "! ss -Hltn | grep -qE ':(8200|8443|16092) '"
 check "nginx rule withdrawn" grep -qx "secrets off" "$STATE"
 check "binaries and configuration removed" bash -c "[ ! -e $SECRETS/bin ] && [ ! -e $SECRETS/bao.hcl ]"
 check "key, token and init.json kept" test -s "$VAULT/unseal.key" -a -s "$SECRETS/secretsd-token" -a -s "$SECRETS/init.json"
-check "kit untouched" test -e "$UNITDIR/unas-iscsi-nginx.service" -a -e "$BASE/secrets-install.sh"
+check "kit untouched" test -e "$UNITDIR/unas-kit-nginx.service" -a -e "$BASE/secrets-install.sh"
 
 echo "== install again over the kept data"
 run_install
@@ -445,7 +445,7 @@ check "nothing left of the vault" test ! -e "$SECRETS"
 check "subvolume of the vault deleted" bash -c "! btrfs subvolume list $VOLUME | grep -q ' path @secrets\$'"
 check "no temporary mount of the pool left" bash -c "! ls -d /run/unas-secrets-top.* 2> /dev/null | grep -q . && [ \"\$(findmnt -rn -S $LOOP -o TARGET | wc -l)\" -eq 1 ]"
 check "users removed" bash -c "! id -u unas-bao > /dev/null 2>&1 && ! id -u unas-secrets > /dev/null 2>&1"
-check "kit untouched" test -e "$UNITDIR/unas-iscsi-nginx.service" -a -e "$BASE/secrets-install.sh"
+check "kit untouched" test -e "$UNITDIR/unas-kit-nginx.service" -a -e "$BASE/secrets-install.sh"
 run_uninstall --delete-data
 check "nothing to remove: exit status 0" succeeded
 

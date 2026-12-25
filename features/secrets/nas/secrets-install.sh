@@ -3,7 +3,7 @@
 # (unas-secretsd) and its nginx rule. OpenBao is downloaded from its release page and checked against a pinned
 # SHA-256. The vault keeps its data in the btrfs subvolume @secrets of the storage pool, and the key that opens
 # them in /persistent/unas-secrets: it opens by itself at each start, and the disks of the pool alone give no secret.
-# Usage: bash /persistent/unas-iscsi/secrets-install.sh
+# Usage: bash /persistent/unas-kit/secrets-install.sh
 # Requires the kit installed by install.sh, the files copied by deploy.sh (unas-secretsd included), and
 # Internet access from the NAS to github.com for the first run.
 # The first run creates the subvolume, the key that opens the vault, the vault itself, its "kv" mount, and the
@@ -12,7 +12,7 @@
 # Nothing is created before every check has passed. Safe to run again, for example after a firmware update.
 set -euo pipefail
 
-BASE=/persistent/unas-iscsi
+BASE=/persistent/unas-kit
 SETTINGS=$BASE/settings.env
 UNITDIR=/etc/systemd/system
 SECRETS=/persistent/unas-secrets
@@ -36,9 +36,9 @@ DATA=$STORE/data
 MOUNT_UNIT=mnt-secrets.mount
 VAULT_UNIT=unas-bao.service
 API_UNIT=unas-secretsd.service
-NGINX_UNIT=unas-iscsi-nginx.service
+NGINX_UNIT=unas-kit-nginx.service
 # Written by nginx-apply.sh: which rules nginx runs with.
-NGINX_STATE=/run/unas-iscsi-nginx.state
+NGINX_STATE=/run/unas-kit-nginx.state
 VAULT_USER=unas-bao
 API_USER=unas-secrets
 BAO_VERSION=2.7.4

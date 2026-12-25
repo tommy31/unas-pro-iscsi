@@ -1,6 +1,6 @@
 [Unit]
 Description=Put the rules of the kit back into the UniFi OS nginx after each nginx start
-ConditionPathExists=/persistent/unas-iscsi/nginx-apply.sh
+ConditionPathExists=/persistent/unas-kit/nginx-apply.sh
 RequiresMountsFor=/persistent
 # nginx.service empties its include directory when it starts: follow each of its starts and restarts.
 After=nginx.service
@@ -9,10 +9,10 @@ PartOf=nginx.service
 [Service]
 Type=oneshot
 RemainAfterExit=yes
-ExecStart=/bin/bash /persistent/unas-iscsi/nginx-apply.sh
+ExecStart=/bin/bash /persistent/unas-kit/nginx-apply.sh
 # The script waits up to 300 s for unifi-core to write the Drive rules, then 20 s for the main script of Drive.
 TimeoutStartSec=360
-SyslogIdentifier=unas-iscsi
+SyslogIdentifier=unas-kit
 
 [Install]
 WantedBy=nginx.service

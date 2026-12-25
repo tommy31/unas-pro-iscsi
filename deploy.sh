@@ -9,7 +9,7 @@
 set -euo pipefail
 
 HERE=$(cd "$(dirname "$0")" && pwd)
-BASE=/persistent/unas-iscsi
+BASE=/persistent/unas-kit
 SETTINGS=$HERE/platform/nas/settings.env
 # What ui/build.js makes: the script nginx appends to the main script of Drive, and its mark.
 OVERRIDE="unas-kit-override.js unas-kit-override.js.sha256"
@@ -62,7 +62,7 @@ SSH_OPTIONS=("$@")
 
 [ -r "$SETTINGS" ] || fail "missing platform/nas/settings.env; copy platform/nas/settings.env.example to it and set POOL_UUID"
 collect
-[ -x "$HERE/out/ui/unas-iscsid" ] || fail "missing out/ui/unas-iscsid; build the service first (see docs/installation.md)"
+[ -x "$HERE/out/ui/unas-kitd" ] || fail "missing out/ui/unas-kitd; build the service first (see docs/installation.md)"
 for name in $OVERRIDE; do
     [ -r "$HERE/out/ui/$name" ] || fail "missing out/ui/$name; build the interface override first: node ui/build.js (see docs/installation.md)"
 done
@@ -77,9 +77,9 @@ SECRETS_BINARY=""
 remote "mkdir -p '$BASE' && chmod 700 '$BASE' && mkdir -p '$BASE/ui' '$BASE/modules/$KERNEL'"
 send "$BASE" "${MEMBERS[@]}" -C "$(dirname "$SETTINGS")" settings.env
 # shellcheck disable=SC2086
-send "$BASE/ui" -C "$HERE/out/ui" unas-iscsid $OVERRIDE $SECRETS_BINARY
+send "$BASE/ui" -C "$HERE/out/ui" unas-kitd $OVERRIDE $SECRETS_BINARY
 send "$BASE/modules/$KERNEL" -C "$MODULES" .
-remote "cd '$BASE' && chmod 755 $SCRIPTS ui/unas-iscsid ${SECRETS_BINARY:+ui/$SECRETS_BINARY} && chmod 600 settings.env && cd 'modules/$KERNEL' && sha256sum --quiet -c SHA256SUMS" \
+remote "cd '$BASE' && chmod 755 $SCRIPTS ui/unas-kitd ${SECRETS_BINARY:+ui/$SECRETS_BINARY} && chmod 600 settings.env && cd 'modules/$KERNEL' && sha256sum --quiet -c SHA256SUMS" \
     || fail "the files on $TARGET do not match; run deploy.sh again"
 
 echo "deploy: files copied to $TARGET:$BASE for kernel $KERNEL."

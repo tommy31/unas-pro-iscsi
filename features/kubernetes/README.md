@@ -4,7 +4,7 @@ A PersistentVolumeClaim that gives a LUN on the iSCSI of a UNAS Pro. Optional, o
 
 ## What it does
 
-- **Volume API.** `unas-iscsid` creates one LUN and one iSCSI target per volume, without a UniFi OS session, for callers that hold a token. A volume appears in Drive like any LUN.
+- **Volume API.** `unas-kitd` creates one LUN and one iSCSI target per volume, without a UniFi OS session, for callers that hold a token. A volume appears in Drive like any LUN.
 - **CSI driver** `iscsi.csi.unas.lan`. Its controller asks the NAS for the volume and allows one node at a time on it. Its node plugin opens the iSCSI session with the `iscsiadm` of the host, formats a blank disk and mounts it.
 - **Helm chart.** Controller, node plugin, `CSIDriver` and a `StorageClass` named `unas-iscsi`, which is never the default class.
 
@@ -15,30 +15,30 @@ A PersistentVolumeClaim that gives a LUN on the iSCSI of a UNAS Pro. Optional, o
 As root on the NAS. Create the token:
 
 ```bash
-umask 077 && openssl rand -hex 32 > /persistent/unas-iscsi/csi-token
+umask 077 && openssl rand -hex 32 > /persistent/unas-kit/csi-token
 ```
 
-Create `/etc/systemd/system/unas-iscsid.service.d/10-csi.conf`. It repeats the command of `unas-iscsid.service`, with the pool identifier of the NAS, and adds the last two lines:
+Create `/etc/systemd/system/unas-kitd.service.d/10-csi.conf`. It repeats the command of `unas-kitd.service`, with the pool identifier of the NAS, and adds the last two lines:
 
 ```ini
 [Service]
 ExecStart=
-ExecStart=/persistent/unas-iscsi/ui/unas-iscsid \
+ExecStart=/persistent/unas-kit/ui/unas-kitd \
     -listen 127.0.0.1:16090 \
     -pool-id <pool-uuid> \
     -write-roles owner \
     -lun-dir /mnt/iscsi \
-    -helper /persistent/unas-iscsi/ui/lio_apply.py \
-    -throughput-file /persistent/unas-iscsi/ui/throughput.json \
+    -helper /persistent/unas-kit/ui/lio_apply.py \
+    -throughput-file /persistent/unas-kit/ui/throughput.json \
     -csi-listen 127.0.0.1:16091 \
-    -csi-token-file /persistent/unas-iscsi/csi-token
+    -csi-token-file /persistent/unas-kit/csi-token
 ```
 
 Restart the service and apply the nginx rules again: the rule of the volume API is in place while the service has `-csi-listen`. Check that its state is `active` and that a call without the token answers `401`:
 
 ```bash
-systemctl daemon-reload && systemctl restart unas-iscsid unas-iscsi-nginx
-grep kubernetes /run/unas-iscsi-nginx.state
+systemctl daemon-reload && systemctl restart unas-kitd unas-kit-nginx
+grep kubernetes /run/unas-kit-nginx.state
 curl -sk -o /dev/null -w '%{http_code}\n' https://127.0.0.1/unas-iscsi/csi/v1/volumes/pvc-check
 ```
 

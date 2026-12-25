@@ -69,7 +69,7 @@ docker run --rm -v "$PWD:/repo" node:22-alpine node /repo/ui/build.js
 
 # Copy to the NAS, then install the script in nginx
 ./deploy.sh "$NAS"
-ssh "$NAS" 'systemctl restart unas-iscsi-nginx && cat /run/unas-iscsi-nginx.state'
+ssh "$NAS" 'systemctl restart unas-kit-nginx && cat /run/unas-kit-nginx.state'
 ```
 
 Expected: `extension active` with the name of the main script of Drive. Then reload Drive: the browser keeps no copy of that script.

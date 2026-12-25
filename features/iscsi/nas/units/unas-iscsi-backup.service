@@ -6,5 +6,5 @@ RequiresMountsFor=/persistent
 
 [Service]
 Type=oneshot
-ExecStart=/usr/bin/install -m 0600 /etc/rtslib-fb-target/saveconfig.json /persistent/unas-iscsi/saveconfig.json
+ExecStart=/usr/bin/install -m 0600 /etc/rtslib-fb-target/saveconfig.json /persistent/unas-kit/saveconfig.json
 SyslogIdentifier=unas-iscsi

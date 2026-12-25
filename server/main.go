@@ -1,4 +1,4 @@
-// Command unas-iscsid answers the iSCSI calls of the UniFi Drive web UI.
+// Command unas-kitd answers the iSCSI calls of the UniFi Drive web UI.
 //
 // It lists the LUNs and host groups from the live LIO configuration, applies
 // the changes of the allowed roles, and refuses every other call with 501.
@@ -63,7 +63,7 @@ func notImplemented(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	log.Printf("INFO unknown call %s %.200q", req.Method, req.URL.Path)
-	writeError(w, http.StatusNotImplemented, "ErrNotImplemented", "unas-iscsid does not support this call")
+	writeError(w, http.StatusNotImplemented, "ErrNotImplemented", "unas-kitd does not support this call")
 }
 
 // allowedMethod reports whether the Drive UI uses this method on the iSCSI API.
@@ -297,12 +297,12 @@ func main() {
 	flag.StringVar(&s.writeRoles, "write-roles", "", "comma-separated UniFi OS roles allowed to change LIO; empty keeps the service read-only")
 	flag.StringVar(&s.readRoles, "read-roles", "owner", "comma-separated UniFi OS roles allowed to call the service from Drive")
 	flag.StringVar(&s.lunDir, "lun-dir", "/mnt/iscsi", "mounted directory that holds the LUN images")
-	flag.StringVar(&s.helper, "helper", "/persistent/unas-iscsi/ui/lio_apply.py", "rtslib script that applies the changes")
+	flag.StringVar(&s.helper, "helper", "/persistent/unas-kit/ui/lio_apply.py", "rtslib script that applies the changes")
 	flag.StringVar(&s.csiAddr, "csi-listen", "", "loopback address of the API of the Kubernetes CSI driver; empty disables it")
 	flag.StringVar(&s.csiToken, "csi-token-file", "", "private file that holds the token of the CSI driver")
 	flag.StringVar(&s.csiIQNBase, "csi-iqn-base", "iqn.2026-12.lan.unas", "IQN prefix of the targets of the Kubernetes volumes")
-	flag.StringVar(&s.s3Settings, "s3-settings", "/persistent/unas-iscsi/settings.env", "settings file that names the shared drive, the port and the hosts of the S3 server")
-	flag.StringVar(&s.s3Dir, "s3-dir", "/persistent/unas-iscsi/s3", "directory where s3-install.sh keeps the certificate and the key pairs of the S3 server")
+	flag.StringVar(&s.s3Settings, "s3-settings", "/persistent/unas-kit/settings.env", "settings file that names the shared drive, the port and the hosts of the S3 server")
+	flag.StringVar(&s.s3Dir, "s3-dir", "/persistent/unas-kit/s3", "directory where s3-install.sh keeps the certificate and the key pairs of the S3 server")
 	flag.StringVar(&s.throughput, "throughput-file", "", "file that keeps the iSCSI throughput of the last week across a restart; empty keeps it in memory only")
 	flag.Parse()
 

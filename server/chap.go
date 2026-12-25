@@ -47,7 +47,7 @@ func (a api) getCHAP(w http.ResponseWriter, req *http.Request) {
 
 // refuseSecret answers a CHAP change when the service is read-only, without reading its body.
 func refuseSecret(w http.ResponseWriter, _ *http.Request) {
-	writeError(w, http.StatusNotImplemented, "ErrNotImplemented", "unas-iscsid is read-only: CHAP cannot be changed")
+	writeError(w, http.StatusNotImplemented, "ErrNotImplemented", "unas-kitd is read-only: CHAP cannot be changed")
 }
 
 // checkCHAP validates the credentials of a host group that will require CHAP.

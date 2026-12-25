@@ -1,14 +1,14 @@
 #!/bin/bash
 # Remove the UNAS iSCSI integration from the NAS: nginx rules, API service, targets, kernel modules,
-# systemd units, packages, saved configuration and /persistent/unas-iscsi. Drive, SMB and NFS are not touched.
-# Usage: bash /persistent/unas-iscsi/uninstall.sh --keep-luns | --delete-luns
+# systemd units, packages, saved configuration and /persistent/unas-kit. Drive, SMB and NFS are not touched.
+# Usage: bash /persistent/unas-kit/uninstall.sh --keep-luns | --delete-luns
 #   --keep-luns    keep the @iscsi subvolume and the LUN images it holds
 #   --delete-luns  delete the @iscsi subvolume: every LUN image is lost, with no way back
 # Every iSCSI host must be disconnected first. Nothing is changed before all the checks have passed.
 # Safe to run again after a failure.
 set -euo pipefail
 
-BASE=/persistent/unas-iscsi
+BASE=/persistent/unas-kit
 SETTINGS=$BASE/settings.env
 UNITDIR=/etc/systemd/system
 DROPIN_DIR=$UNITDIR/rtslib-fb-targetctl.service.d
@@ -20,11 +20,11 @@ TARGETCLI_HOME=/root/.targetcli
 LUN_MOUNT=/mnt/iscsi
 SUBVOLUME=@iscsi
 # Put the nginx rules back after each nginx start and each update of Drive: disabled before the rules are removed.
-NGINX_UNITS="unas-iscsi-drive-watch.path unas-iscsi-nginx.service"
+NGINX_UNITS="unas-kit-drive-watch.path unas-kit-nginx.service"
 # Next to the rules: the interface override that the extension rule serves. Elsewhere: the state nginx-apply.sh writes.
 NGINX_OVERRIDE=unas-kit-override.js
-NGINX_STATE=/run/unas-iscsi-nginx.state
-UNITS="unas-iscsi-drive-watch.service unas-iscsid.service unas-iscsi-backup.path unas-iscsi-backup.service unas-iscsi-modules.service"
+NGINX_STATE=/run/unas-kit-nginx.state
+UNITS="unas-kit-drive-watch.service unas-kitd.service unas-iscsi-backup.path unas-iscsi-backup.service unas-iscsi-modules.service"
 # Unloaded in this order: each module is used by the ones before it.
 MODULES="iscsi_target_mod target_core_file target_core_iblock target_core_mod"
 PACKAGES="targetcli-fb python3-rtslib-fb python3-configshell-fb python3-pyparsing python3-pyudev python3-six"
@@ -34,10 +34,10 @@ TOP=
 INSTALLED=
 
 # Print an informational line.
-log() { echo "unas-iscsi: $*"; }
+log() { echo "unas-kit: $*"; }
 
 # Print an error with its remediation and stop.
-fail() { echo "unas-iscsi: ERROR: $*" >&2; exit 1; }
+fail() { echo "unas-kit: ERROR: $*" >&2; exit 1; }
 
 # Print the value of one setting, read without executing the settings file.
 setting() { sed -n "s/^$1=//p" "$SETTINGS" | tail -n 1; }

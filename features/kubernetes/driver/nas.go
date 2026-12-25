@@ -21,7 +21,7 @@ const (
 	nasTimeout       = 90 * time.Second
 	maxResponseBytes = 1 << 20
 
-	// Error codes of unas-iscsid, and the one given to any other answer.
+	// Error codes of unas-kitd, and the one given to any other answer.
 	codeBadRequest  = "ErrBadRequest"
 	codeForbidden   = "ErrForbidden"
 	codeNotFound    = "ErrNotFound"
@@ -70,7 +70,7 @@ type nasSettings struct {
 	serverName string
 }
 
-// nasClient calls the volume API of unas-iscsid.
+// nasClient calls the volume API of unas-kitd.
 type nasClient struct {
 	base      string
 	tokenFile string
@@ -214,7 +214,7 @@ func (c *nasClient) request(ctx context.Context, method, path string, body any) 
 
 // refusal reads the error envelope of the NAS. An answer without one, such as
 // the 404 page of nginx, gets its own code: it must never be taken for a
-// "volume not found" of unas-iscsid, which the driver treats as a success.
+// "volume not found" of unas-kitd, which the driver treats as a success.
 func refusal(status int, raw []byte) *nasError {
 	var envelope struct {
 		Err struct {
@@ -223,7 +223,7 @@ func refusal(status int, raw []byte) *nasError {
 		} `json:"err"`
 	}
 	if err := json.Unmarshal(raw, &envelope); err != nil || envelope.Err.Code == "" {
-		return &nasError{status: status, code: codeNotTheAPI, msg: "the answer is not an error of unas-iscsid: check -nas-url and the nginx rule of the NAS"}
+		return &nasError{status: status, code: codeNotTheAPI, msg: "the answer is not an error of unas-kitd: check -nas-url and the nginx rule of the NAS"}
 	}
 	return &nasError{status: status, code: envelope.Err.Code, msg: envelope.Err.Msg}
 }

@@ -9,7 +9,7 @@ kit.define("pages/s3/ServerState", function (drive) {
   var parts = drive.use("pages/s3/DriveParts");
   var CopyButton = drive.use("pages/s3/CopyButton");
   var layout = drive.use("pages/s3/Layout");
-  var INSTALL = "bash /persistent/unas-iscsi/s3-install.sh";
+  var INSTALL = "bash /persistent/unas-kit/s3-install.sh";
   // What the page shows for each state: the colour of the status ball, the name beside it, the
   // title and the sentence above the commands, and the commands. "{nas}" stands for the SSH address of the NAS.
   // "absent" is the state of a NAS whose kit has no S3 API.
@@ -34,7 +34,7 @@ kit.define("pages/s3/ServerState", function (drive) {
     error: {
       ball: "warning", name: "Error", title: "S3 Server Error",
       text: "The S3 server does not answer as expected. On the NAS, over SSH:",
-      commands: [INSTALL, "journalctl -u unas-iscsid -u unas-s3 -n 50"],
+      commands: [INSTALL, "journalctl -u unas-kitd -u unas-s3 -n 50"],
     },
     absent: {
       ball: "neutral", name: "Not Installed", title: "S3 Server Not Installed",
