@@ -19,9 +19,12 @@ RTSLIB_DIR=/etc/rtslib-fb-target
 TARGETCLI_HOME=/root/.targetcli
 LUN_MOUNT=/mnt/iscsi
 SUBVOLUME=@iscsi
-# Puts the nginx rules back after each nginx start: disabled before the rules are removed.
-NGINX_UNIT=unas-iscsi-nginx.service
-UNITS="unas-iscsid.service unas-iscsi-backup.path unas-iscsi-backup.service unas-iscsi-modules.service"
+# Put the nginx rules back after each nginx start and each update of Drive: disabled before the rules are removed.
+NGINX_UNITS="unas-iscsi-drive-watch.path unas-iscsi-nginx.service"
+# Next to the rules: the loader that the extension rule serves. Elsewhere: the state nginx-apply.sh writes.
+NGINX_LOADER=unas-iscsi-ext-loader.js
+NGINX_STATE=/run/unas-iscsi-nginx.state
+UNITS="unas-iscsi-drive-watch.service unas-iscsid.service unas-iscsi-backup.path unas-iscsi-backup.service unas-iscsi-modules.service"
 # Unloaded in this order: each module is used by the ones before it.
 MODULES="iscsi_target_mod target_core_file target_core_iblock target_core_mod"
 PACKAGES="targetcli-fb python3-rtslib-fb python3-configshell-fb python3-pyparsing python3-pyudev python3-six"
@@ -88,10 +91,11 @@ disable_unit() {
     fi
 }
 
-# Remove every iSCSI rule from the nginx of UniFi OS and make nginx forget them.
+# Remove every rule of the kit from the nginx of UniFi OS and make nginx forget them.
 remove_nginx_rules() {
     local rule removed=no
-    for rule in "$NGINX_DIR"/shared-runnable-iscsi-*.conf; do
+    rm -f -- "$NGINX_STATE"
+    for rule in "$NGINX_DIR"/shared-runnable-iscsi-*.conf "$NGINX_DIR/$NGINX_LOADER"; do
         [ -e "$rule" ] || continue
         rm -f -- "$rule"
         removed=yes
@@ -137,7 +141,7 @@ unload_modules() {
 # Remove our unit files and the drop-in added to the unit of the package.
 remove_units() {
     local unit
-    for unit in $NGINX_UNIT $UNITS mnt-iscsi.mount; do
+    for unit in $NGINX_UNITS $UNITS mnt-iscsi.mount; do
         rm -f -- "$UNITDIR/$unit"
     done
     rm -f -- "$DROPIN_DIR/10-unas-iscsi.conf"
@@ -203,7 +207,9 @@ main() {
     fi
 
     local unit
-    disable_unit "$NGINX_UNIT"
+    for unit in $NGINX_UNITS; do
+        disable_unit "$unit"
+    done
     remove_nginx_rules
     for unit in $UNITS; do
         disable_unit "$unit"

@@ -8,7 +8,7 @@ set -uo pipefail
 REPO=$(cd "$(dirname "$0")/../.." && pwd)
 NAS=$REPO/platform/nas
 UUID=11111111-2222-3333-4444-555555555555
-UNITS="unas-iscsi-modules.service mnt-iscsi.mount unas-iscsi-backup.path unas-iscsi-backup.service unas-iscsid.service unas-iscsi-nginx.service"
+UNITS="unas-iscsi-modules.service mnt-iscsi.mount unas-iscsi-backup.path unas-iscsi-backup.service unas-iscsid.service unas-iscsi-nginx.service unas-iscsi-drive-watch.path unas-iscsi-drive-watch.service"
 failures=0
 
 # Report one expectation and count it when it fails.
@@ -45,7 +45,8 @@ new_case() {
     printf 'POOL_UUID=%s\n' "$UUID" > "$BASE/settings.env"
     : > "$CALLS"
     touch "$STATE/mounted" "$STATE/iscsi-subvolume"
-    printf '#!/bin/sh\necho "$*" >> "%s"\n' "$CALLS" > "$BIN/systemctl"
+    # The unit of the nginx rules fails when the case says that nginx refused some of them.
+    printf '#!/bin/sh\necho "$*" >> "%s"\n[ "$*" != "restart unas-iscsi-nginx.service" ] || [ ! -e "%s/rules-refused" ]\n' "$CALLS" "$STATE" > "$BIN/systemctl"
     printf '#!/bin/sh\nexit 0\n' > "$BIN/targetctl"
     printf '#!/bin/sh\n[ -e "%s/mounted" ]\n' "$STATE" > "$BIN/mountpoint"
     echo "$UUID" > "$STATE/fs-uuid"
@@ -103,7 +104,7 @@ new_case
 check "copy under test writes nowhere outside its root" confined
 run_install
 check "exit status 0" succeeded
-check "six units installed, mode 644" units_installed
+check "eight units installed, mode 644" units_installed
 check "no template marker left in the installed units" no_marker_left
 check "mount unit asserts the Drive volume of the settings" grep -qx "AssertPathIsMountPoint=/volume/$UUID" "$UNITDIR/mnt-iscsi.mount"
 check "mount unit mounts the pool of the settings" grep -qx "What=/dev/disk/by-uuid/$UUID" "$UNITDIR/mnt-iscsi.mount"
@@ -113,9 +114,11 @@ check "LUN mount point created" test -d "$ROOT/mnt/iscsi"
 check "rtslib directory mode 700" has_mode "$RTSLIB" 700
 check "rtslib backup directory mode 700" has_mode "$RTSLIB/backup" 700
 check "systemd reloaded" called "daemon-reload"
-check "five units enabled" called "enable unas-iscsi-modules.service unas-iscsi-backup.path rtslib-fb-targetctl.service unas-iscsid.service unas-iscsi-nginx.service"
-check "modules, backup watch and target restore started" called "start unas-iscsi-modules.service unas-iscsi-backup.path rtslib-fb-targetctl.service"
-check "API service and nginx rules restarted" called "restart unas-iscsid.service unas-iscsi-nginx.service"
+check "six units enabled" called "enable unas-iscsi-modules.service unas-iscsi-backup.path unas-iscsi-drive-watch.path rtslib-fb-targetctl.service unas-iscsid.service unas-iscsi-nginx.service"
+check "modules, the two watches and target restore started" called "start unas-iscsi-modules.service unas-iscsi-backup.path unas-iscsi-drive-watch.path rtslib-fb-targetctl.service"
+check "API service restarted" called "restart unas-iscsid.service"
+check "nginx rules applied last" [ "$(tail -n 1 "$CALLS")" = "restart unas-iscsi-nginx.service" ]
+check "the unit run by the Drive watch is left to it" never_called "unas-iscsi-drive-watch.service"
 check "target restore never restarted nor stopped" never_called "^(restart|stop|try-restart|reload) .*rtslib-fb-targetctl"
 check "mount unit never enabled nor started directly" never_called "mnt-iscsi.mount"
 check "no backup run without a saved configuration" never_called "unas-iscsi-backup.service"
@@ -146,6 +149,15 @@ check "exit status 0" succeeded
 check "configuration restored" cmp -s "$BASE/saveconfig.json" "$RTSLIB/saveconfig.json"
 check "restored configuration mode 600" has_mode "$RTSLIB/saveconfig.json" 600
 check "backup run once the configuration exists" called "start unas-iscsi-backup.service"
+
+echo "== nginx refuses some rules of the kit"
+new_case
+echo '{"saved": "in persistent"}' > "$BASE/saveconfig.json"
+touch "$STATE/rules-refused"
+run_install
+check "stops, names the state file" failed_with "nginx runs without some rules of the kit; see /run/unas-iscsi-nginx.state"
+check "units installed all the same" units_installed
+check "backup run all the same" called "start unas-iscsi-backup.service"
 
 echo "== live configuration newer than the saved copy"
 new_case
@@ -234,6 +246,13 @@ new_case
 chmod 644 "$BASE/ui/unas-iscsid"
 run_install
 check "stops, names the binary" failed_with "unas-iscsid"
+check "nothing installed" nothing_installed
+
+echo "== loader of the extension missing"
+new_case
+mv "$BASE/nginx/unas-iscsi-ext-loader.js" "$ROOT/loader.moved"
+run_install
+check "stops, names the loader" failed_with "unas-iscsi-ext-loader.js"
 check "nothing installed" nothing_installed
 
 echo "== one nginx rule missing"

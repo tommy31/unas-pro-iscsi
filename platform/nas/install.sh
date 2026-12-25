@@ -11,12 +11,15 @@ SETTINGS=$BASE/settings.env
 UNITDIR=/etc/systemd/system
 DROPIN_DIR=$UNITDIR/rtslib-fb-targetctl.service.d
 SAVECONFIG=/etc/rtslib-fb-target/saveconfig.json
-UNITS="unas-iscsi-modules.service mnt-iscsi.mount unas-iscsi-backup.path unas-iscsi-backup.service unas-iscsid.service unas-iscsi-nginx.service"
-NGINX_RULES="shared-runnable-iscsi-flag.conf shared-runnable-iscsi-api.conf shared-runnable-iscsi-ext.conf"
+UNITS="unas-iscsi-modules.service mnt-iscsi.mount unas-iscsi-backup.path unas-iscsi-backup.service unas-iscsid.service unas-iscsi-nginx.service unas-iscsi-drive-watch.path unas-iscsi-drive-watch.service"
+# What nginx-apply.sh installs: the rules, and the loader that the extension rule serves.
+NGINX_FILES="shared-runnable-iscsi-flag.conf shared-runnable-iscsi-api.conf shared-runnable-iscsi-ext.conf unas-iscsi-ext-loader.js shared-runnable-iscsi-csi.conf"
+# Written by nginx-apply.sh: which rules nginx runs with.
+NGINX_STATE=/run/unas-iscsi-nginx.state
 # Started, never restarted: stopping rtslib-fb-targetctl.service clears every target from LIO.
 # mnt-iscsi.mount is deliberately absent: it must only start through rtslib-fb-targetctl.service,
 # after Ubiquiti's storage daemon has mounted the Drive volume.
-STARTED="unas-iscsi-modules.service unas-iscsi-backup.path rtslib-fb-targetctl.service"
+STARTED="unas-iscsi-modules.service unas-iscsi-backup.path unas-iscsi-drive-watch.path rtslib-fb-targetctl.service"
 # Stateless: restarted so that a new binary or new nginx rules take effect.
 RESTARTED="unas-iscsid.service unas-iscsi-nginx.service"
 
@@ -44,8 +47,8 @@ grep -q '/@iscsi$' <<<"$subvolumes" || fail "no @iscsi subvolume in the pool; ru
 [ -r "$BASE/nginx-apply.sh" ] || fail "missing $BASE/nginx-apply.sh"
 [ -x "$BASE/ui/unas-iscsid" ] || fail "missing or not executable: $BASE/ui/unas-iscsid; copy the service binary again"
 [ -r "$BASE/ui/lio_apply.py" ] || fail "missing $BASE/ui/lio_apply.py"
-for rule in $NGINX_RULES; do
-    [ -r "$BASE/nginx/$rule" ] || fail "missing $BASE/nginx/$rule"
+for file in $NGINX_FILES; do
+    [ -r "$BASE/nginx/$file" ] || fail "missing $BASE/nginx/$file"
 done
 command -v targetctl >/dev/null || fail "targetctl not found; run: apt-get install --no-install-recommends targetcli-fb"
 for unit in $UNITS 10-unas-iscsi.conf; do
@@ -72,9 +75,11 @@ systemctl daemon-reload
 systemctl enable $STARTED $RESTARTED
 # shellcheck disable=SC2086
 systemctl start $STARTED
-# shellcheck disable=SC2086
-systemctl restart $RESTARTED
+systemctl restart unas-iscsid.service
 if [ -e "$SAVECONFIG" ]; then
     systemctl start unas-iscsi-backup.service
 fi
+# Last: its rules lead to the service restarted above, and its failure leaves the rest installed.
+systemctl restart unas-iscsi-nginx.service \
+    || fail "installed, but nginx runs without some rules of the kit; see $NGINX_STATE and: journalctl -u unas-iscsi-nginx.service"
 echo "unas-iscsi: installed. At boot, rtslib-fb-targetctl.service restores the targets and unas-iscsi-nginx.service puts the nginx rules back."
