@@ -21,7 +21,7 @@ UniFi Drive ships iSCSI screens, but its server refuses them on a btrfs pool and
 - The LUNs are image files in `/mnt/iscsi`, a btrfs subvolume `@iscsi` of the pool, next to the subvolume Drive uses, with copy-on-write off.
 - Ubiquiti's storage daemon (`usd`) only mounts the Drive volume if the pool device is mounted nowhere. The `@iscsi` mount is therefore ordered after `usd`, refuses to start without the Drive volume, and is only pulled in by the target restore (`rtslib-fb-targetctl.service`).
 - An nginx rule changes one value in the answer of Drive's own server, which makes the Drive interface show its iSCSI screens. A second rule routes the iSCSI calls of these screens to `unas-iscsid`, which listens on the loopback only.
-- A third rule loads an extension script in the Drive interface, and a unit puts the rules back after each nginx start: see [How the Drive interface is extended](../../platform/README.md#how-the-drive-interface-is-extended).
+- A third rule loads an extension script in the Drive interface, and a unit puts the rules back after each nginx start: see [How it hooks into UniFi OS](../../README.md#how-it-hooks-into-unifi-os).
 
 ## Mapping to the Drive screens
 

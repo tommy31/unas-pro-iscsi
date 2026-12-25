@@ -1,76 +1,82 @@
 # unas-pro-kit
 
-What a Ubiquiti UNAS Pro lacks, added next to UniFi Drive without modifying any Ubiquiti file: iSCSI, an S3 server, and volumes for Kubernetes.
+Adds what a Ubiquiti UNAS Pro lacks, next to UniFi Drive: iSCSI, an S3 server, and volumes for Kubernetes. No file shipped by Ubiquiti is modified.
 
-Status: experimental. The supported hardware and versions are listed under [Compatibility](docs/installation.md#compatibility).
+Status: experimental. Supported hardware and versions: [Compatibility](docs/installation.md#compatibility).
 
-## Warning
+> **Warning.** This project is not supported by Ubiquiti. It loads out-of-tree kernel modules on a NAS that holds data, and it adds a root service. Ubiquiti's SSH banner states that this kind of modification voids the warranty. Back up your data first.
 
-This project is not supported by Ubiquiti. It loads out-of-tree kernel modules on a NAS that holds data, and it adds a root service. Ubiquiti's SSH banner states that this kind of modification voids the warranty. Back up your data before any attempt.
+## What it adds
 
-## Features
-
-| Feature | What it adds | Installed | Documentation |
+| Feature | What you get | Installed | Guide |
 |---|---|---|---|
-| iSCSI | LIO targets driven from the iSCSI screens of Drive; in these screens, CHAP on a Host Group and snapshots of a LUN with a schedule | always, by `install.sh` | [features/iscsi](features/iscsi/README.md) |
-| S3 | one Drive shared drive served over S3 and HTTPS by the `rclone` of the NAS; an S3 page in Drive | on request, by `s3-install.sh` | [features/s3](features/s3/README.md) |
-| Kubernetes | an API that creates one LUN per volume, without a UniFi OS session and behind a token; a CSI driver that uses it; its Helm chart | on request, by hand; off by default | [features/kubernetes](features/kubernetes/README.md) |
+| iSCSI | LUNs and Host Groups managed from the iSCSI screens of Drive, with CHAP and scheduled snapshots | always | [features/iscsi](features/iscsi/README.md) |
+| S3 | a Drive shared drive served over S3 and HTTPS, and an S3 page in Drive | on request | [features/s3](features/s3/README.md) |
+| Kubernetes | one LUN per PersistentVolume, through a CSI driver and its Helm chart | on request | [features/kubernetes](features/kubernetes/README.md) |
 
 ![The iSCSI screen of UniFi Drive, listing two LUNs served by LIO](docs/images/drive-iscsi-luns.png)
 
-*The iSCSI screen of UniFi Drive: two LUNs, served by LIO.*
-
 ![The S3 page in Drive, at /drive/s3: the list of the buckets](docs/images/drive-s3-buckets.png)
 
-*The S3 page added to Drive.*
+## How it hooks into UniFi OS
 
-## How it fits together
+UniFi OS and Drive stay as Ubiquiti ships them. The kit adds its own files beside theirs, in four places.
 
-- One root service, `unas-iscsid`, answers the calls of the Drive interface. It listens on the loopback only: the nginx of UniFi OS authenticates each call with the UniFi OS session before it passes it on. The volume API for Kubernetes is the exception: it has a listener of its own and a token.
-- nginx rules, put back after each nginx start, make Drive show its iSCSI screens, route their calls to the service, and append a loader to the main script of Drive. The loader adds the panels of the iSCSI screens and the S3 page.
-- The data stays on the btrfs pool of the NAS: LUN images in a subvolume of their own, S3 objects in a Drive shared drive.
-- What the installation changes on the NAS is listed in [docs/installation.md](docs/installation.md#what-the-installation-changes-on-the-nas).
+1. **Kernel.** The UNAS Pro kernel has no iSCSI target. The kit builds the three LIO modules for the exact kernel of the NAS and loads them at boot.
+2. **nginx.** The nginx of UniFi OS includes every `shared-runnable-*.conf` of `/data/unifi-core/config/http/`. The kit puts three rules there:
+   - one rewrites a single value in an answer of Drive (`"supported":false` becomes `true`), so that the Drive interface shows the iSCSI screens it already ships;
+   - one sends the calls of these screens (`/proxy/drive/api/v2/iscsi/`) to the service of the kit instead of the server of Drive, after the UniFi OS session check;
+   - one appends a loader to the main script of Drive when nginx serves it. The loader fetches the script of the kit, which adds the CHAP and snapshot panels and the S3 page.
 
-More in [platform/README.md](platform/README.md).
+   nginx empties this directory each time it starts. A unit puts the rules back, and withdraws them if `nginx -t` refuses them.
+3. **Service.** `unas-iscsid` runs as root and listens on the loopback only: it answers what nginx passes on. It drives LIO, takes the snapshots and talks to the S3 server.
+4. **Storage.** The LUN images are in a btrfs subvolume of their own, `@iscsi`, beside the one Drive uses and mounted after the storage daemon of Ubiquiti. The S3 objects are plain files in the folder `buckets` of a Drive shared drive.
 
-## Repository layout
+`uninstall.sh` removes all of it and leaves Drive, SMB and NFS untouched.
+
+## What it deploys on the NAS
+
+| Where | What |
+|---|---|
+| `/persistent/unas-iscsi/` | scripts, units, nginx rules, settings, kernel modules, the service binary |
+| `/etc/systemd/system/` | six units and one drop-in: module loading, mount of `@iscsi`, the service, the nginx rules, a copy of the saved targets |
+| `/data/unifi-core/config/http/` | three rules `shared-runnable-iscsi-*.conf` |
+| storage pool | the subvolume `@iscsi`, mounted on `/mnt/iscsi` |
+| `/etc/rtslib-fb-target/` | the saved target configuration |
+| packages | `targetcli-fb` and five Python dependencies, from Debian |
+| network | port 3260 (iSCSI), open once a Host Group exists |
+| with S3 | `unas-s3.service`, a certificate and key pairs, one port (9000 by default) |
+| with Kubernetes | a token, one more nginx rule, an API under `/unas-iscsi/csi/v1/` |
+
+The names on the NAS are those of the first feature: `unas-iscsid`, `/persistent/unas-iscsi`.
+
+## Get started
+
+1. [Install the kit](docs/installation.md): build on a workstation, copy to the NAS, install. iSCSI comes with it.
+2. Reload Drive: an iSCSI entry appears in its menu.
+3. Optional: add [S3](features/s3/README.md) or [Kubernetes volumes](features/kubernetes/README.md).
+
+## Repository
 
 | Path | Content |
 |---|---|
-| `platform/` | what every feature needs: installation scripts, units of the service and of the nginx rules, the rule that loads the extension script, their tests |
-| `features/iscsi/` | build of the kernel modules, boot scripts and units, nginx rules of the iSCSI screens, LIO helper, tests |
-| `features/s3/` | installation scripts and unit of the S3 server, tests |
-| `features/kubernetes/` | nginx rule of the volume API, CSI driver, Helm chart, example of a static volume |
-| `server/` | `unas-iscsid`, in Go: one program for all the features, with the scripts it serves to Drive in `server/ext/` |
-| `deploy.sh` | copies the files of `platform/nas` and of each `features/*/nas` to the NAS |
-| `docs/` | installation guide, screenshots in `docs/images/` |
+| `platform/` | what every feature needs: installation scripts, units, the rule that loads the script of the kit |
+| `features/<name>/` | one feature: `nas/` is copied to the NAS, `tests/` holds its tests |
+| `server/` | `unas-iscsid`, in Go, with the scripts it serves to Drive in `server/ext/` |
+| `deploy.sh` | copies `platform/nas` and every `features/*/nas` to the NAS |
+| `docs/` | installation guide, screenshots |
 | `tools/` | helpers to inspect Go binaries |
-
-In `platform/` and in each feature, `nas/` holds what is copied to the NAS and `tests/` holds the tests.
-
-The files copied from the NAS (`from-unas/`), the build outputs (`out/`) and `platform/nas/settings.env` are not versioned.
-
-The service, its directory on the NAS, its units and the nginx rules keep the name of the first feature (`unas-iscsid`, `/persistent/unas-iscsi`).
-
-## Installation
-
-[docs/installation.md](docs/installation.md) gives the requirements, the steps, the recovery, the uninstall, what to do after a firmware update, and the parameters. It installs the platform and iSCSI together. S3 and the volume API for Kubernetes are installed afterwards, from their own README.
 
 ## Tests
 
-All tests run in disposable containers, from the root of the repository. Each command is next to what it tests:
+Everything runs in disposable containers, from the root of the repository. The tests of a feature are in its guide.
 
-| Tests of | Commands in |
-|---|---|
-| `unas-iscsid`, `install.sh`, `deploy.sh`, `nginx-apply.sh`, `uninstall.sh` | [platform/README.md](platform/README.md#tests) |
-| the LIO helper, `create-lun-storage.sh` | [features/iscsi/README.md](features/iscsi/README.md#tests) |
-| `s3-install.sh`, `s3-uninstall.sh`, the S3 server, the API of the S3 page | [features/s3/README.md](features/s3/README.md#tests) |
-| the CSI driver, its Helm chart | [features/kubernetes/README.md](features/kubernetes/README.md#tests) |
+```bash
+# The service
+docker run --rm -v "$PWD/server:/src:ro" golang:1 sh -c 'cp -r /src /tmp/s && cd /tmp/s && go vet ./... && go test -cover ./...'
 
-## Documentation
-
-- [docs/installation.md](docs/installation.md): compatibility, requirements, installation, parameters.
-- [platform/README.md](platform/README.md): the service, the scripts and the nginx rules every feature shares.
-- [features/iscsi/README.md](features/iscsi/README.md): iSCSI, CHAP, snapshots, and their [known limits](features/iscsi/README.md#known-limits).
-- [features/s3/README.md](features/s3/README.md): the S3 server and the S3 page, and their [limits](features/s3/README.md#limits-of-the-s3-server).
-- [features/kubernetes/README.md](features/kubernetes/README.md): the volume API; [features/kubernetes/chart/README.md](features/kubernetes/chart/README.md): installation and parameters of the CSI driver.
+# The installation scripts, one suite each
+for suite in install deploy nginx-apply uninstall; do
+    docker run --rm --privileged -v "$PWD:/repo:ro" debian:trixie bash "/repo/platform/tests/test-$suite.sh"
+done
+```
