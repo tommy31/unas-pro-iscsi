@@ -72,7 +72,7 @@ func (s *metricsSetup) read(t *testing.T) (int, metricsJSON) {
 // returns the answer as it came.
 func (s *metricsSetup) readRange(t *testing.T, query string) (int, metricsJSON, string) {
 	t.Helper()
-	a := api{lio: s.m.lio, poolID: testPool, nics: oneNIC, metrics: s.m}
+	a := api{readRoles: []string{"owner"}, lio: s.m.lio, poolID: testPool, nics: oneNIC, metrics: s.m}
 	srv := httptest.NewServer(newServer("127.0.0.1:0", &recorder{out: &bytes.Buffer{}, now: fixedNow}, a, nil).Handler)
 	defer srv.Close()
 	status, body := do(t, srv, http.MethodGet, metricsRoute+query, "", testUser)
@@ -406,7 +406,7 @@ func TestMetricsSpaceFailures(t *testing.T) {
 // and that the route asks for a user.
 func TestMetricsWithoutLIO(t *testing.T) {
 	s := newMetricsSetup(t)
-	a := api{lio: s.m.lio, poolID: testPool, nics: oneNIC, metrics: s.m}
+	a := api{readRoles: []string{"owner"}, lio: s.m.lio, poolID: testPool, nics: oneNIC, metrics: s.m}
 	srv := httptest.NewServer(newServer("127.0.0.1:0", &recorder{out: &bytes.Buffer{}, now: fixedNow}, a, nil).Handler)
 	defer srv.Close()
 	if status, _ := do(t, srv, http.MethodGet, metricsRoute, "", ""); status != http.StatusForbidden {

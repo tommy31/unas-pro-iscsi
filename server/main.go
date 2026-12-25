@@ -59,6 +59,19 @@ func requireUser(next http.Handler) http.Handler {
 	})
 }
 
+// requireRole refuses calls from a UniFi OS role that may not use the service:
+// the LUNs, the hosts and the figures are not for every user of Drive.
+func requireRole(roles []string, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if role := req.Header.Get("X-UserRole"); !contains(roles, role) {
+			log.Printf("INFO refused %s %.80q: role %.40q may not read", req.Method, req.URL.Path, role)
+			writeError(w, http.StatusForbidden, "ErrForbidden", fmt.Sprintf("role %.40q may not use the iSCSI and S3 screens", role))
+			return
+		}
+		next.ServeHTTP(w, req)
+	})
+}
+
 // ServeHTTP records the call, then answers 501 in the error format of Drive.
 func (r *recorder) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	if !allowedMethod(req.Method) {
@@ -153,6 +166,7 @@ type settings struct {
 	configfs   string
 	poolID     string
 	writeRoles string
+	readRoles  string
 	lunDir     string
 	helper     string
 	csiAddr    string
@@ -186,6 +200,15 @@ func (s settings) validate() error {
 	if !info.IsDir() {
 		return fmt.Errorf("-configfs %s is not a directory", s.configfs)
 	}
+	readers := roleList(s.readRoles)
+	if len(readers) == 0 {
+		return errors.New("-read-roles is required: without a role, nobody reads the service from Drive")
+	}
+	for _, role := range roleList(s.writeRoles) {
+		if !contains(readers, role) {
+			return fmt.Errorf("-write-roles names %q, which -read-roles does not: a role that changes must read", role)
+		}
+	}
 	if s.writeRoles == "" && s.csiAddr == "" {
 		return nil
 	}
@@ -204,8 +227,7 @@ func (s settings) validate() error {
 	return loopbackAddr(s.csiAddr)
 }
 
-// roleList returns the roles allowed to change LIO from Drive, none when the
-// option is empty: the service may then apply changes for the CSI driver only.
+// roleList returns the roles an option names, none when it is empty.
 func roleList(option string) []string {
 	if option == "" {
 		return nil
@@ -235,7 +257,7 @@ func newServer(addr string, rec *recorder, a api, wr *writer) *http.Server {
 	mux.Handle(apiPrefix, rec)
 	return &http.Server{
 		Addr:              addr,
-		Handler:           requireUser(mux),
+		Handler:           requireUser(requireRole(a.readRoles, mux)),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second,
 		WriteTimeout:      10 * time.Second,
@@ -255,7 +277,7 @@ func run(ctx context.Context, s settings) error {
 	defer out.Close()
 
 	rec := &recorder{out: out, now: time.Now}
-	read := api{lio: lioReader{root: s.configfs}, poolID: s.poolID, nics: systemNICs, extents: fileExtents}
+	read := api{lio: lioReader{root: s.configfs}, poolID: s.poolID, nics: systemNICs, extents: fileExtents, readRoles: roleList(s.readRoles)}
 	read.s3 = s3Config{settings: s.s3Settings, dir: s.s3Dir}
 	read.metrics = newMetrics(read.lio, s.throughput)
 	var wr *writer
@@ -326,6 +348,7 @@ func main() {
 	flag.StringVar(&s.configfs, "configfs", "/sys/kernel/config/target", "LIO configuration tree to read")
 	flag.StringVar(&s.poolID, "pool-id", "", "identifier of the Drive storage pool that holds the LUN images")
 	flag.StringVar(&s.writeRoles, "write-roles", "", "comma-separated UniFi OS roles allowed to change LIO; empty keeps the service read-only")
+	flag.StringVar(&s.readRoles, "read-roles", "owner", "comma-separated UniFi OS roles allowed to call the service from Drive")
 	flag.StringVar(&s.lunDir, "lun-dir", "/mnt/iscsi", "mounted directory that holds the LUN images")
 	flag.StringVar(&s.helper, "helper", "/persistent/unas-iscsi/ui/lio_apply.py", "rtslib script that applies the changes")
 	flag.StringVar(&s.csiAddr, "csi-listen", "", "loopback address of the API of the Kubernetes CSI driver; empty disables it")

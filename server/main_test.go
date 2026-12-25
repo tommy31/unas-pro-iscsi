@@ -87,7 +87,7 @@ func fakeLIO(t *testing.T) string {
 func testServer(t *testing.T, root string, nics func() (map[string][]net.IP, error)) (*httptest.Server, *bytes.Buffer) {
 	t.Helper()
 	out := &bytes.Buffer{}
-	a := api{lio: lioReader{root: root}, poolID: testPool, nics: nics, extents: fileExtents}
+	a := api{readRoles: []string{"owner"}, lio: lioReader{root: root}, poolID: testPool, nics: nics, extents: fileExtents}
 	srv := httptest.NewServer(newServer("127.0.0.1:0", &recorder{out: out, now: fixedNow}, a, nil).Handler)
 	t.Cleanup(srv.Close)
 	return srv, out
@@ -379,7 +379,37 @@ func validSettings(t *testing.T) settings {
 	t.Helper()
 	return settings{
 		addr: "127.0.0.1:0", recordPath: filepath.Join(t.TempDir(), "exchanges.jsonl"),
-		configfs: fakeLIO(t), poolID: testPool,
+		configfs: fakeLIO(t), poolID: testPool, readRoles: "owner",
+	}
+}
+
+// TestRefusesRolesThatMayNotRead checks that only a reader role gets an answer, and that a refused call is not recorded.
+func TestRefusesRolesThatMayNotRead(t *testing.T) {
+	srv, recorded := testServer(t, fakeLIO(t), oneNIC)
+	paths := []string{"luns", "host-groups", "host-groups/unknown/chap", "luns/unknown/snapshots", "not-a-route"}
+	for _, role := range []string{"viewer", "admin", ""} {
+		for _, path := range paths {
+			req, err := http.NewRequest(http.MethodGet, srv.URL+apiPrefix+path, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			req.Header.Set("X-UserId", "user-1")
+			req.Header.Set("X-UserRole", role)
+			resp, err := http.DefaultClient.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			resp.Body.Close()
+			if resp.StatusCode != http.StatusForbidden {
+				t.Errorf("role %q on %s: got %d, want 403", role, path, resp.StatusCode)
+			}
+		}
+	}
+	if recorded.Len() != 0 {
+		t.Errorf("refused calls were recorded: %s", recorded)
+	}
+	if status, _ := do(t, srv, http.MethodGet, apiPrefix+"luns", "", "user-1"); status != http.StatusOK {
+		t.Errorf("reader role: got %d, want 200", status)
 	}
 }
 
@@ -388,12 +418,14 @@ func TestRunRejectsBadSettings(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "plain-file")
 	put(t, file, "x")
 	cases := map[string]func(s *settings){
-		"not loopback":           func(s *settings) { s.addr = "0.0.0.0:16090" },
-		"no record file":         func(s *settings) { s.recordPath = "" },
-		"unwritable record file": func(s *settings) { s.recordPath = filepath.Join(file, "x.jsonl") },
-		"pool id not a UUID":     func(s *settings) { s.poolID = "../etc" },
-		"configfs missing":       func(s *settings) { s.configfs = filepath.Join(file, "missing") },
-		"configfs not a dir":     func(s *settings) { s.configfs = file },
+		"not loopback":            func(s *settings) { s.addr = "0.0.0.0:16090" },
+		"no record file":          func(s *settings) { s.recordPath = "" },
+		"no reader role":          func(s *settings) { s.readRoles = "" },
+		"writer that cannot read": func(s *settings) { s.writeRoles = "admin" },
+		"unwritable record file":  func(s *settings) { s.recordPath = filepath.Join(file, "x.jsonl") },
+		"pool id not a UUID":      func(s *settings) { s.poolID = "../etc" },
+		"configfs missing":        func(s *settings) { s.configfs = filepath.Join(file, "missing") },
+		"configfs not a dir":      func(s *settings) { s.configfs = file },
 	}
 	for name, breakSettings := range cases {
 		s := validSettings(t)

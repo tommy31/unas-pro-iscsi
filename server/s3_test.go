@@ -246,7 +246,7 @@ func startAPI(t *testing.T, cfg s3Config, roles []string) (*httptest.Server, *by
 	t.Helper()
 	audit := &bytes.Buffer{}
 	rec := &recorder{out: audit, now: fixedNow}
-	read := api{lio: lioReader{root: fakeLIO(t)}, poolID: testPool, nics: oneNIC, s3: cfg}
+	read := api{readRoles: []string{"owner"}, lio: lioReader{root: fakeLIO(t)}, poolID: testPool, nics: oneNIC, s3: cfg}
 	var wr *writer
 	if roles != nil {
 		wr = &writer{read: read, lio: &fakeChanger{t: t}, audit: rec, lunDir: t.TempDir(), roles: roles, checkDir: func(string) error { return nil }}
@@ -799,7 +799,7 @@ func TestAnUploadLargerThanTheLimitIsRefusedBeforeItIsRead(t *testing.T) {
 func TestAChangeThatCannotBeRecordedIsNotApplied(t *testing.T) {
 	b := newS3Bench(t)
 	rec := &recorder{out: failingWriter{}, now: fixedNow}
-	read := api{lio: lioReader{root: fakeLIO(t)}, poolID: testPool, nics: oneNIC, s3: b.cfg}
+	read := api{readRoles: []string{"owner"}, lio: lioReader{root: fakeLIO(t)}, poolID: testPool, nics: oneNIC, s3: b.cfg}
 	wr := &writer{read: read, lio: &fakeChanger{t: t}, audit: rec, roles: []string{"owner"}, checkDir: func(string) error { return nil }}
 	srv := httptest.NewServer(newServer("127.0.0.1:0", rec, read, wr).Handler)
 	defer srv.Close()

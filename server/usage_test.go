@@ -130,7 +130,7 @@ func usageServer(t *testing.T, place func(ctx context.Context, name string) ([]e
 	for _, name := range []string{"other.img", snapshotDir + "/vm1/20261224T100000Z.img", snapshotDir + "/vm1/20261224T110000Z-auto.img", snapshotDir + "/db9/20261224T100000Z.img"} {
 		put(t, filepath.Join(dir, name), "data")
 	}
-	a := api{lio: lioReader{root: root}, poolID: testPool, nics: oneNIC, extents: func(ctx context.Context, path string) ([]extent, error) {
+	a := api{readRoles: []string{"owner"}, lio: lioReader{root: root}, poolID: testPool, nics: oneNIC, extents: func(ctx context.Context, path string) ([]extent, error) {
 		rel, err := filepath.Rel(dir, path)
 		if err != nil {
 			return nil, err

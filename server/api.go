@@ -56,6 +56,8 @@ type api struct {
 	poolID  string
 	nics    func() (map[string][]net.IP, error)
 	extents func(ctx context.Context, path string) ([]extent, error)
+	// readRoles are the UniFi OS roles that may call the service from Drive.
+	readRoles []string
 	// metrics serves the dashboard figures when it is set.
 	metrics *metrics
 }

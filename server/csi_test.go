@@ -418,7 +418,7 @@ func TestDriveStaysReadOnlyWhenOnlyCSIWrites(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for key, value := range map[string]string{"X-UserId": testUser, "X-UserRole": "", "X-Expected-Csrf-Token": csrfToken, "X-Provided-Csrf-Token": csrfToken} {
+	for key, value := range map[string]string{"X-UserId": testUser, "X-UserRole": "owner", "X-Expected-Csrf-Token": csrfToken, "X-Provided-Csrf-Token": csrfToken} {
 		req.Header.Set(key, value)
 	}
 	resp, err := http.DefaultClient.Do(req)
