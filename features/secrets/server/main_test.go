@@ -6,6 +6,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -21,10 +22,54 @@ func captureJournal(t *testing.T) *journal {
 	return j
 }
 
+// routeCall is one route of the service with the method and path a client would use.
+type routeCall struct {
+	method, path string
+}
+
+// everyRoute lists each route of the service, guarded or not, with a method and a path.
+var everyRoute = []routeCall{
+	{http.MethodGet, apiPrefix + "status"},
+	{http.MethodPost, apiPrefix + "list"},
+	{http.MethodPost, apiPrefix + "describe"},
+	{http.MethodPost, apiPrefix + "tickets"},
+	{http.MethodPost, apiPrefix + "delete"},
+	{http.MethodGet, apiPrefix + "frame?ticket=x&theme=light"},
+	{http.MethodPost, apiPrefix + "frame/save"},
+	{http.MethodGet, apiPrefix + "frame/save"},
+	{http.MethodGet, apiPrefix + "unknown"},
+	{http.MethodPut, apiPrefix + "list"},
+}
+
+// TestWalkEveryRouteNeedsSessionExceptSave sends every route with no UniFi OS header: all answer 403,
+// except frame/save, which ignores the session and answers the expired page for a bad ticket.
+func TestWalkEveryRouteNeedsSessionExceptSave(t *testing.T) {
+	h, _ := newTestHandler(t, seedDemo(t))
+	for _, route := range everyRoute {
+		req := httptest.NewRequest(route.method, route.path, strings.NewReader("ticket=bogus&value=x&theme=light"))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		rec := deliver(h, req)
+		isSave := strings.HasPrefix(route.path, apiPrefix+"frame/save")
+		switch {
+		case isSave && route.method == http.MethodPost:
+			if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), expiredMessage) {
+				t.Errorf("%s %s: status %d, want the expired page", route.method, route.path, rec.Code)
+			}
+		case isSave:
+			if rec.Code != http.StatusMethodNotAllowed {
+				t.Errorf("%s %s: status %d, want 405", route.method, route.path, rec.Code)
+			}
+		default:
+			if rec.Code != http.StatusForbidden {
+				t.Errorf("%s %s: status %d without a session, want 403", route.method, route.path, rec.Code)
+			}
+		}
+	}
+}
+
 // TestAccessRefused refuses a call without a user, or from a role that may not use the service.
 func TestAccessRefused(t *testing.T) {
-	f := seedDemo(t)
-	h, _ := newTestHandler(t, f)
+	h, _ := newTestHandler(t, seedDemo(t))
 	noUser := authed(http.MethodGet, apiPrefix+"status", "")
 	noUser.Header.Del("X-UserId")
 	viewer := authed(http.MethodGet, apiPrefix+"status", "")
@@ -44,36 +89,32 @@ func TestNoValueLeavesTheJournalOrTheTickets(t *testing.T) {
 	f := seedDemo(t)
 	h, _ := newTestHandler(t, f)
 	out := captureJournal(t)
-	view := ticketFor(t, h, "view", "k8s/demo")
+	view := ticketFor(t, h, "view", "demo")
 	if rec := frameGet(h, view, "light"); !strings.Contains(rec.Body.String(), markerValue) {
 		t.Fatal("the view frame lacks the value it must show")
 	}
-	edit := ticketFor(t, h, "edit", "k8s/demo")
-	framePost(h, edit, "light", "user", "u2", "password", "p2")
-	deliver(h, authedJSON(t, apiPrefix+"delete", pathRequest{Path: "k8s/demo"}))
+	edit := ticketFor(t, h, "save", "demo")
+	saveForm(h, edit, "light", "u2-secret-p2")
+	deliver(h, authedJSON(t, apiPrefix+"delete", nameRequest{Name: "demo"}))
 	logged := out.String()
-	for _, secret := range []string{markerValue, "u2", "p2", view, edit} {
+	for _, secret := range []string{markerValue, "u2-secret-p2", view, edit} {
 		if strings.Contains(logged, secret) {
 			t.Fatalf("journal holds %q", secret)
 		}
 	}
-	if !strings.Contains(logged, "INFO viewed path=") || !strings.Contains(logged, "INFO applied DELETE") {
+	if !strings.Contains(logged, "INFO viewed name=") || !strings.Contains(logged, "INFO applied DELETE") {
 		t.Fatalf("journal lacks the audit lines: %s", logged)
 	}
 }
 
-// TestUnsafeCallsNeverReachTheVault refuses bad names before any call to OpenBao.
-func TestUnsafeCallsNeverReachTheVault(t *testing.T) {
-	f := seedDemo(t)
-	h, _ := newTestHandler(t, f)
-	for _, path := range []string{"..", "%2e%2e/x", "/k8s/demo", "k8s//x"} {
-		rec := deliver(h, authedJSON(t, apiPrefix+"describe", pathRequest{Path: path}))
+// TestUnsafeNamesNeverReachTheVault refuses bad names before any call to OpenBao.
+func TestUnsafeNamesNeverReachTheVault(t *testing.T) {
+	h, _ := newTestHandler(t, seedDemo(t))
+	for _, name := range []string{"..", "%2e%2e", "/demo", "demo/", "a//b", "a/../b", ""} {
+		rec := deliver(h, authedJSON(t, apiPrefix+"describe", nameRequest{Name: name}))
 		if rec.Code != http.StatusBadRequest {
-			t.Errorf("describe %q: status %d", path, rec.Code)
+			t.Errorf("describe %q: status %d", name, rec.Code)
 		}
-	}
-	if rec := deliver(h, authedJSON(t, apiPrefix+"list", listRequest{Folder: "k8s"})); rec.Code != http.StatusBadRequest {
-		t.Errorf("folder without slash: status %d", rec.Code)
 	}
 }
 
@@ -135,7 +176,7 @@ func TestRunListenFailure(t *testing.T) {
 	}
 }
 
-// TestStatusJSONShape checks the field names of the status answer.
+// TestStatusJSONShape checks the field names of the status answer: no folder field.
 func TestStatusJSONShape(t *testing.T) {
 	h, _ := newTestHandler(t, seedDemo(t))
 	rec := deliver(h, authed(http.MethodGet, apiPrefix+"status", ""))
@@ -143,9 +184,7 @@ func TestStatusJSONShape(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &raw); err != nil {
 		t.Fatal(err)
 	}
-	for _, key := range []string{"state", "version", "kubernetesFolder"} {
-		if _, ok := raw[key]; !ok {
-			t.Errorf("status lacks %q", key)
-		}
+	if _, ok := raw["state"]; !ok || len(raw) != 2 {
+		t.Errorf("status fields = %v, want state and version only", raw)
 	}
 }

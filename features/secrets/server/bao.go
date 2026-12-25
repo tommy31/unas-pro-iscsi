@@ -28,7 +28,11 @@ var (
 	errStopped  = errors.New("vault not running")
 	errRefused  = errors.New("vault refused the operation")
 	errFailed   = errors.New("vault gave an unexpected answer")
+	errExists   = errors.New("secret already exists")
 )
+
+// casMismatch is the text OpenBao sends with a 400 when a check-and-set write finds another version.
+const casMismatch = "check-and-set"
 
 // baoClient calls the KV v2 engine of OpenBao over its HTTP API.
 type baoClient struct {
@@ -105,6 +109,9 @@ func (b *baoClient) call(ctx context.Context, method, route string, payload any)
 	if len(body) > maxBaoBytes {
 		return nil, fmt.Errorf("%w: answer larger than 1 MiB", errFailed)
 	}
+	if resp.StatusCode == http.StatusBadRequest && bytes.Contains(body, []byte(casMismatch)) {
+		return nil, errExists
+	}
 	if err := statusError(resp.StatusCode); err != nil {
 		return nil, err
 	}
@@ -159,9 +166,10 @@ func (b *baoClient) SealStatus(ctx context.Context) (sealInfo, error) {
 	return info, nil
 }
 
-// List returns the names directly under folder; folders end with "/". A missing folder is empty.
-func (b *baoClient) List(ctx context.Context, folder string) ([]string, error) {
-	body, err := b.call(ctx, "LIST", b.mount+"/metadata/"+folder, nil)
+// List returns the keys directly under prefix ("" is the mount root, otherwise it ends with "/").
+// Entries that are folders end with "/". A prefix with nothing under it gives no keys.
+func (b *baoClient) List(ctx context.Context, prefix string) ([]string, error) {
+	body, err := b.call(ctx, "LIST", b.mount+"/metadata/"+prefix, nil)
 	if errors.Is(err, errNotFound) {
 		return nil, nil
 	}
@@ -174,7 +182,7 @@ func (b *baoClient) List(ctx context.Context, folder string) ([]string, error) {
 		} `json:"data"`
 	}
 	if err := json.Unmarshal(body, &out); err != nil {
-		return nil, malformed("folder list")
+		return nil, malformed("secret list")
 	}
 	return out.Data.Keys, nil
 }
@@ -187,9 +195,9 @@ type secretMeta struct {
 	Versions []versionEntry
 }
 
-// Metadata reads the versions and the times of the secret at path.
-func (b *baoClient) Metadata(ctx context.Context, path string) (secretMeta, error) {
-	body, err := b.call(ctx, http.MethodGet, b.mount+"/metadata/"+path, nil)
+// Metadata reads the versions and the times of the secret called name.
+func (b *baoClient) Metadata(ctx context.Context, name string) (secretMeta, error) {
+	body, err := b.call(ctx, http.MethodGet, b.mount+"/metadata/"+name, nil)
 	if err != nil {
 		return secretMeta{}, err
 	}
@@ -260,9 +268,9 @@ func parseStamp(text string) (time.Time, error) {
 	return at, nil
 }
 
-// Read returns the key and value pairs of the current version of the secret at path.
-func (b *baoClient) Read(ctx context.Context, path string) (map[string]string, error) {
-	body, err := b.call(ctx, http.MethodGet, b.mount+"/data/"+path, nil)
+// Read returns the key and value pairs of the current version of the secret called name.
+func (b *baoClient) Read(ctx context.Context, name string) (map[string]string, error) {
+	body, err := b.call(ctx, http.MethodGet, b.mount+"/data/"+name, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -294,14 +302,19 @@ func textOf(data map[string]any) (map[string]string, error) {
 	return out, nil
 }
 
-// Write stores data as a new version of the secret at path.
-func (b *baoClient) Write(ctx context.Context, path string, data map[string]string) error {
-	_, err := b.call(ctx, http.MethodPost, b.mount+"/data/"+path, map[string]any{"data": data})
+// Write stores data as a new version of the secret called name. With mustBeNew the write is a
+// check-and-set on version 0: OpenBao refuses it when the secret already exists (errExists).
+func (b *baoClient) Write(ctx context.Context, name string, data map[string]string, mustBeNew bool) error {
+	payload := map[string]any{"data": data}
+	if mustBeNew {
+		payload["options"] = map[string]int{"cas": 0}
+	}
+	_, err := b.call(ctx, http.MethodPost, b.mount+"/data/"+name, payload)
 	return err
 }
 
-// Delete removes every version and the metadata of the secret at path.
-func (b *baoClient) Delete(ctx context.Context, path string) error {
-	_, err := b.call(ctx, http.MethodDelete, b.mount+"/metadata/"+path, nil)
+// Delete removes every version and the metadata of the secret called name.
+func (b *baoClient) Delete(ctx context.Context, name string) error {
+	_, err := b.call(ctx, http.MethodDelete, b.mount+"/metadata/"+name, nil)
 	return err
 }

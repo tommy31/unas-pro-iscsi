@@ -17,7 +17,7 @@ func newClockedBook() (*ticketBook, *fakeClock) {
 // TestTicketSingleUse spends a ticket once: a second use is refused.
 func TestTicketSingleUse(t *testing.T) {
 	tb, _ := newClockedBook()
-	raw, _, err := tb.issue("alice", "view", "k8s/demo")
+	raw, _, err := tb.issue("alice", "view", "demo", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -35,7 +35,7 @@ func TestTicketSingleUse(t *testing.T) {
 // TestTicketExpiry expires a ticket after 60 seconds and keeps it valid before.
 func TestTicketExpiry(t *testing.T) {
 	tb, clock := newClockedBook()
-	raw, expires, err := tb.issue("alice", "view", "k8s/demo")
+	raw, expires, err := tb.issue("alice", "view", "demo", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -46,7 +46,7 @@ func TestTicketExpiry(t *testing.T) {
 	if _, err := tb.redeem(raw, "alice", ""); err != nil {
 		t.Fatalf("refused 1 ms before expiry: %v", err)
 	}
-	raw, _, _ = tb.issue("alice", "view", "k8s/demo")
+	raw, _, _ = tb.issue("alice", "view", "demo", false)
 	clock.now = clock.now.Add(ticketTTL)
 	if _, err := tb.redeem(raw, "alice", ""); !errors.Is(err, errTicketInvalid) {
 		t.Fatalf("expired ticket = %v, want errTicketInvalid", err)
@@ -56,20 +56,20 @@ func TestTicketExpiry(t *testing.T) {
 // TestTicketBinding refuses a ticket used by another user or for another action, and spends it anyway.
 func TestTicketBinding(t *testing.T) {
 	tb, _ := newClockedBook()
-	raw, _, _ := tb.issue("alice", "edit", "k8s/demo")
+	raw, _, _ := tb.issue("alice", "edit", "demo", false)
 	if _, err := tb.redeem(raw, "bob", "edit"); !errors.Is(err, errTicketInvalid) {
 		t.Fatalf("other user = %v", err)
 	}
 	if _, err := tb.redeem(raw, "alice", "edit"); !errors.Is(err, errTicketInvalid) {
 		t.Fatal("a refused ticket was still usable")
 	}
-	raw, _, _ = tb.issue("alice", "edit", "k8s/demo")
+	raw, _, _ = tb.issue("alice", "edit", "demo", false)
 	if _, err := tb.redeem(raw, "alice", "view"); !errors.Is(err, errTicketInvalid) {
 		t.Fatalf("other action = %v", err)
 	}
-	raw, _, _ = tb.issue("alice", "edit", "k8s/demo")
+	raw, _, _ = tb.issue("alice", "edit", "demo", false)
 	got, err := tb.redeem(raw, "alice", "")
-	if err != nil || got.path != "k8s/demo" || got.action != "edit" {
+	if err != nil || got.name != "demo" || got.action != "edit" {
 		t.Fatalf("any action = %+v, %v", got, err)
 	}
 }
@@ -82,21 +82,65 @@ func TestTicketUnknown(t *testing.T) {
 	}
 }
 
+// TestSpendForSave accepts only an edit ticket on the save route, takes its user from the ticket,
+// and refuses a view ticket, an expired one and an unknown one.
+func TestSpendForSave(t *testing.T) {
+	tb, clock := newClockedBook()
+	edit, _, _ := tb.issue("alice", "save", "demo", false)
+	got, err := tb.spendForSave(edit)
+	if err != nil || got.user != "alice" || got.name != "demo" {
+		t.Fatalf("edit ticket = %+v, %v", got, err)
+	}
+	if _, err := tb.spendForSave(edit); !errors.Is(err, errTicketInvalid) {
+		t.Fatalf("reused ticket = %v", err)
+	}
+	view, _, _ := tb.issue("alice", "view", "demo", false)
+	if _, err := tb.spendForSave(view); !errors.Is(err, errTicketInvalid) {
+		t.Fatalf("view ticket saved = %v", err)
+	}
+	late, _, _ := tb.issue("alice", "save", "demo", false)
+	clock.now = clock.now.Add(ticketTTL)
+	if _, err := tb.spendForSave(late); !errors.Is(err, errTicketInvalid) {
+		t.Fatalf("expired ticket saved = %v", err)
+	}
+}
+
+// TestRefusalBudget refuses the save route for the whole service once sixty tickets were refused in a minute,
+// and frees it when the minute ends.
+func TestRefusalBudget(t *testing.T) {
+	tb, clock := newClockedBook()
+	for i := range refusalsPerMinute {
+		if _, err := tb.spendForSave(fmt.Sprintf("bad-%d", i)); !errors.Is(err, errTicketInvalid) {
+			t.Fatalf("refusal %d = %v", i, err)
+		}
+	}
+	good, _, _ := tb.issue("alice", "save", "demo", false)
+	if _, err := tb.spendForSave(good); !errors.Is(err, errRefusalLimit) {
+		t.Fatalf("valid ticket over the budget = %v, want errRefusalLimit", err)
+	}
+	assertAPIError(t, errRefusalLimit, http.StatusTooManyRequests)
+	clock.now = clock.now.Add(refusalWindow)
+	good, _, _ = tb.issue("alice", "save", "demo", false)
+	if _, err := tb.spendForSave(good); err != nil {
+		t.Fatalf("refused after the minute: %v", err)
+	}
+}
+
 // TestTicketRateLimit allows thirty tickets a minute per user and refuses the next with 429.
 func TestTicketRateLimit(t *testing.T) {
 	tb, clock := newClockedBook()
 	for i := range ticketsPerMinute {
-		if _, _, err := tb.issue("alice", "view", fmt.Sprint("k8s/s", i)); err != nil {
+		if _, _, err := tb.issue("alice", "view", fmt.Sprint("s", i), false); err != nil {
 			t.Fatalf("ticket %d refused: %v", i, err)
 		}
 	}
-	_, _, err := tb.issue("alice", "view", "k8s/one-more")
+	_, _, err := tb.issue("alice", "view", "one-more", false)
 	assertAPIError(t, err, http.StatusTooManyRequests)
-	if _, _, err := tb.issue("bob", "view", "k8s/s"); err != nil {
+	if _, _, err := tb.issue("bob", "view", "s", false); err != nil {
 		t.Fatalf("other user refused: %v", err)
 	}
-	clock.now = clock.now.Add(time.Minute)
-	if _, _, err := tb.issue("alice", "view", "k8s/later"); err != nil {
+	clock.now = clock.now.Add(refusalWindow)
+	if _, _, err := tb.issue("alice", "view", "later", false); err != nil {
 		t.Fatalf("refused after the window: %v", err)
 	}
 }
@@ -106,14 +150,14 @@ func TestTicketLiveCap(t *testing.T) {
 	tb, clock := newClockedBook()
 	for i := range maxLiveTickets {
 		user := fmt.Sprintf("user%d", i/ticketsPerMinute)
-		if _, _, err := tb.issue(user, "view", "k8s/demo"); err != nil {
+		if _, _, err := tb.issue(user, "view", "demo", false); err != nil {
 			t.Fatalf("ticket %d refused: %v", i, err)
 		}
 	}
-	_, _, err := tb.issue("newcomer", "view", "k8s/demo")
+	_, _, err := tb.issue("newcomer", "view", "demo", false)
 	assertAPIError(t, err, http.StatusTooManyRequests)
 	clock.now = clock.now.Add(ticketTTL)
-	if _, _, err := tb.issue("newcomer", "view", "k8s/demo"); err != nil {
+	if _, _, err := tb.issue("newcomer", "view", "demo", false); err != nil {
 		t.Fatalf("refused after expiry: %v", err)
 	}
 }

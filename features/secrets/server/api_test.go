@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -12,13 +13,16 @@ import (
 
 const markerValue = "SECRET-VALUE-MARKER-7f3a"
 
-// seedDemo stores k8s/demo with two keys, one of them the marker value, and returns the fake vault.
+// seedDemo stores the secret demo with two versions of its value, the newest holding the marker.
 func seedDemo(t *testing.T) *fakeBao {
 	t.Helper()
 	f := newFakeBao(t)
-	f.put("k8s/demo", map[string]any{"user": "admin", "password": markerValue}, map[string]any{"user": "admin", "password": markerValue + "-2"})
+	f.put("demo", map[string]any{"value": "first"}, map[string]any{"value": markerValue})
 	return f
 }
+
+// nowFunc is a clock for the tests that do not move time.
+func nowFunc() time.Time { return time.Date(2026, 12, 25, 10, 0, 0, 0, time.UTC) }
 
 // decodeBody decodes the JSON answer of rec into out.
 func decodeBody(t *testing.T, rec *httptest.ResponseRecorder, out any) {
@@ -42,18 +46,18 @@ func errCode(t *testing.T, body []byte) string {
 	return env.Err.Code
 }
 
-// TestStatusStates answers running, sealed and stopped, with no-store caching.
+// TestStatusStates answers running, sealed and stopped, with no-store caching and no folder field.
 func TestStatusStates(t *testing.T) {
 	f := seedDemo(t)
 	h, _ := newTestHandler(t, f)
 	rec := deliver(h, authed(http.MethodGet, apiPrefix+"status", ""))
 	var st statusResponse
 	decodeBody(t, rec, &st)
-	if rec.Code != 200 || st.State != "running" || st.Version != "2.7.4" || st.KubernetesFolder != "k8s" {
+	if rec.Code != 200 || st.State != "running" || st.Version != "2.7.4" {
 		t.Fatalf("running: %d %+v", rec.Code, st)
 	}
-	if rec.Header().Get("Cache-Control") != "no-store" {
-		t.Fatal("status answer is cacheable")
+	if rec.Header().Get("Cache-Control") != "no-store" || strings.Contains(rec.Body.String(), "kubernetes") {
+		t.Fatal("status answer is cacheable or names a folder")
 	}
 	f.sealed = true
 	rec = deliver(h, authed(http.MethodGet, apiPrefix+"status", ""))
@@ -61,8 +65,7 @@ func TestStatusStates(t *testing.T) {
 	if st.State != "sealed" || st.Version != "2.7.4" {
 		t.Fatalf("sealed: %+v", st)
 	}
-	f.sealed = false
-	down := api{bao: newBaoClient(closedURL(t), "kv", testBaoToken), tickets: newTicketBook(nowFunc), folder: "k8s"}
+	down := api{bao: newBaoClient(closedURL(t), "kv", testBaoToken), tickets: newTicketBook(nowFunc)}
 	rec = deliver(newHandler(down, []string{"owner"}), authed(http.MethodGet, apiPrefix+"status", ""))
 	decodeBody(t, rec, &st)
 	if st.State != "stopped" {
@@ -70,13 +73,10 @@ func TestStatusStates(t *testing.T) {
 	}
 }
 
-// nowFunc is a clock for the tests that do not move time.
-func nowFunc() time.Time { return time.Date(2026, 12, 25, 10, 0, 0, 0, time.UTC) }
-
 // TestStatusRefusedToken answers the refusal of the vault as an error, not as a state.
 func TestStatusRefusedToken(t *testing.T) {
 	f := newFakeBao(t)
-	a := api{bao: newBaoClient(f.server.URL, "kv", "wrong"), tickets: newTicketBook(nowFunc), folder: "k8s"}
+	a := api{bao: newBaoClient(f.server.URL, "kv", "wrong"), tickets: newTicketBook(nowFunc)}
 	rec := deliver(newHandler(a, []string{"owner"}), authed(http.MethodGet, apiPrefix+"status", ""))
 	if rec.Code != http.StatusBadGateway || errCode(t, rec.Body.Bytes()) != "ErrVaultRefused" {
 		t.Fatalf("refused token: %d %s", rec.Code, rec.Body)
@@ -86,57 +86,59 @@ func TestStatusRefusedToken(t *testing.T) {
 	}
 }
 
-// TestListSortedAndTruncated lists folders first, sorted by name, and caps the answer at 500 entries.
-func TestListSortedAndTruncated(t *testing.T) {
+// TestListSortedWithFullNames lists every secret sorted by its full name, and leaves out invalid keys.
+func TestListSortedAndSkipsFolders(t *testing.T) {
 	f := newFakeBao(t)
-	f.put("k8s/zeta", map[string]any{"a": "1"})
-	f.put("k8s/alpha", map[string]any{"a": "1"}, map[string]any{"a": "2"})
-	f.put("k8s/apps/web", map[string]any{"a": "1"})
+	f.put("zeta", map[string]any{"value": "1"})
+	f.put("alpha", map[string]any{"value": "1"}, map[string]any{"value": "2"})
+	f.put("nest/inner", map[string]any{"value": "1"})
+	f.put("bad name", map[string]any{"value": "1"})
 	h, _ := newTestHandler(t, f)
 	var out listResponse
-	rec := deliver(h, authedJSON(t, apiPrefix+"list", listRequest{Folder: "k8s/"}))
+	rec := deliver(h, authedJSON(t, apiPrefix+"list", emptyRequest{}))
 	decodeBody(t, rec, &out)
-	if rec.Code != 200 || len(out.Folders) != 1 || out.Folders[0].Name != "apps" || len(out.Secrets) != 2 {
+	if rec.Code != 200 || len(out.Secrets) != 3 {
 		t.Fatalf("list: %d %+v", rec.Code, out)
 	}
-	if out.Secrets[0].Name != "alpha" || out.Secrets[0].Version != 2 || out.Secrets[1].Name != "zeta" {
-		t.Fatalf("secrets not sorted or versions wrong: %+v", out.Secrets)
+	if out.Secrets[0].Name != "alpha" || out.Secrets[0].Version != 2 || out.Secrets[1].Name != "nest/inner" || out.Secrets[2].Name != "zeta" {
+		t.Fatalf("not sorted or versions wrong: %+v", out.Secrets)
 	}
 	if out.Truncated {
 		t.Fatal("small list marked truncated")
 	}
+}
 
+// TestListTruncated caps the answer at 500 secrets and says so.
+func TestListTruncated(t *testing.T) {
+	f := newFakeBao(t)
 	for i := range maxListEntries + 10 {
-		f.put(fmt.Sprintf("big/s%04d", i), map[string]any{"a": "1"})
+		f.put(fmt.Sprintf("s%04d", i), map[string]any{"value": "1"})
 	}
-	rec = deliver(h, authedJSON(t, apiPrefix+"list", listRequest{Folder: "big/"}))
+	h, _ := newTestHandler(t, f)
+	var out listResponse
+	rec := deliver(h, authedJSON(t, apiPrefix+"list", emptyRequest{}))
 	decodeBody(t, rec, &out)
 	if !out.Truncated || len(out.Secrets) != maxListEntries || out.Secrets[0].Name != "s0000" {
 		t.Fatalf("capped list: truncated=%t entries=%d", out.Truncated, len(out.Secrets))
 	}
 }
 
-// TestListEmptyFolder answers empty arrays, not nulls, for a folder with nothing in it.
-func TestListEmptyFolder(t *testing.T) {
+// TestListNoSecrets answers an empty array, not null, for a mount with nothing in it.
+func TestListNoSecrets(t *testing.T) {
 	h, _ := newTestHandler(t, newFakeBao(t))
-	rec := deliver(h, authedJSON(t, apiPrefix+"list", listRequest{Folder: ""}))
-	if !strings.Contains(rec.Body.String(), `"folders":[]`) || !strings.Contains(rec.Body.String(), `"secrets":[]`) {
-		t.Fatalf("empty list: %s", rec.Body)
-	}
-	rec = deliver(h, authedJSON(t, apiPrefix+"list", listRequest{Folder: "k8s/missing/"}))
-	if rec.Code != 200 {
-		t.Fatalf("missing folder status %d", rec.Code)
+	rec := deliver(h, authedJSON(t, apiPrefix+"list", emptyRequest{}))
+	if rec.Code != 200 || strings.TrimSpace(rec.Body.String()) != `{"secrets":[]}` {
+		t.Fatalf("empty list: %d %s", rec.Code, rec.Body)
 	}
 }
 
-// TestDescribeNeverReturnsValues checks that describe answers names and versions, and that no value leaves.
+// TestDescribeNeverReturnsValues checks that describe answers versions and times, and that no value leaves.
 func TestDescribeNeverReturnsValues(t *testing.T) {
-	f := seedDemo(t)
-	h, _ := newTestHandler(t, f)
-	rec := deliver(h, authedJSON(t, apiPrefix+"describe", pathRequest{Path: "k8s/demo"}))
+	h, _ := newTestHandler(t, seedDemo(t))
+	rec := deliver(h, authedJSON(t, apiPrefix+"describe", nameRequest{Name: "demo"}))
 	var out describeResponse
 	decodeBody(t, rec, &out)
-	if rec.Code != 200 || strings.Join(out.Keys, ",") != "password,user" || out.Version != 2 || len(out.Versions) != 2 {
+	if rec.Code != 200 || out.Name != "demo" || out.Version != 2 || len(out.Versions) != 2 {
 		t.Fatalf("describe: %d %+v", rec.Code, out)
 	}
 	if strings.Contains(rec.Body.String(), markerValue) {
@@ -144,13 +146,13 @@ func TestDescribeNeverReturnsValues(t *testing.T) {
 	}
 }
 
-// TestDescribeErrors refuses a bad path and answers a missing secret with 404.
+// TestDescribeErrors refuses a bad name and answers a missing secret with 404.
 func TestDescribeErrors(t *testing.T) {
 	h, _ := newTestHandler(t, seedDemo(t))
-	if rec := deliver(h, authedJSON(t, apiPrefix+"describe", pathRequest{Path: "../x"})); rec.Code != http.StatusBadRequest {
-		t.Fatalf("traversal status %d", rec.Code)
+	if rec := deliver(h, authedJSON(t, apiPrefix+"describe", nameRequest{Name: "../demo"})); rec.Code != http.StatusBadRequest {
+		t.Fatalf("path name status %d", rec.Code)
 	}
-	rec := deliver(h, authedJSON(t, apiPrefix+"describe", pathRequest{Path: "k8s/none"}))
+	rec := deliver(h, authedJSON(t, apiPrefix+"describe", nameRequest{Name: "none"}))
 	if rec.Code != http.StatusNotFound || errCode(t, rec.Body.Bytes()) != "ErrNotFound" {
 		t.Fatalf("missing: %d %s", rec.Code, rec.Body)
 	}
@@ -164,11 +166,18 @@ func TestTicketsEndpoint(t *testing.T) {
 		body   any
 		status int
 	}{
-		{"view existing", ticketRequest{Action: "view", Path: "k8s/demo"}, 200},
-		{"edit new path", ticketRequest{Action: "edit", Path: "k8s/new"}, 200},
-		{"view missing", ticketRequest{Action: "view", Path: "k8s/none"}, 404},
-		{"bad action", ticketRequest{Action: "delete", Path: "k8s/demo"}, 400},
-		{"bad path", ticketRequest{Action: "view", Path: "k8s/../demo"}, 400},
+		{"view existing", ticketRequest{Action: "view", Name: "demo"}, 200},
+		{"compose", ticketRequest{Action: "compose"}, 200},
+		{"compose with name", ticketRequest{Action: "compose", Name: "demo"}, 400},
+		{"edit missing", ticketRequest{Action: "edit", Name: "fresh"}, 404},
+		{"edit existing", ticketRequest{Action: "edit", Name: "demo"}, 200},
+		{"save new name", ticketRequest{Action: "save", Name: "fresh"}, 200},
+		{"save with mustBeNew", ticketRequest{Action: "save", Name: "fresh", MustBeNew: true}, 200},
+		{"mustBeNew on edit", ticketRequest{Action: "edit", Name: "demo", MustBeNew: true}, 400},
+		{"view missing", ticketRequest{Action: "view", Name: "none"}, 404},
+		{"bad action", ticketRequest{Action: "delete", Name: "demo"}, 400},
+		{"bad name", ticketRequest{Action: "view", Name: "../demo"}, 400},
+		{"nested name", ticketRequest{Action: "save", Name: "k8s/truc/machin"}, 200},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -184,9 +193,9 @@ func TestTicketsEndpoint(t *testing.T) {
 func TestTicketsRateLimited(t *testing.T) {
 	h, _ := newTestHandler(t, seedDemo(t))
 	for range ticketsPerMinute {
-		ticketFor(t, h, "edit", "k8s/demo")
+		ticketFor(t, h, "edit", "demo")
 	}
-	rec := deliver(h, authedJSON(t, apiPrefix+"tickets", ticketRequest{Action: "edit", Path: "k8s/demo"}))
+	rec := deliver(h, authedJSON(t, apiPrefix+"tickets", ticketRequest{Action: "edit", Name: "demo"}))
 	if rec.Code != http.StatusTooManyRequests || errCode(t, rec.Body.Bytes()) != "ErrTooManyRequests" {
 		t.Fatalf("31st ticket: %d %s", rec.Code, rec.Body)
 	}
@@ -194,26 +203,23 @@ func TestTicketsRateLimited(t *testing.T) {
 
 // TestDeleteSecret removes a secret, journals the deletion without any value, and refuses a second delete.
 func TestDeleteSecret(t *testing.T) {
-	f := seedDemo(t)
-	h, _ := newTestHandler(t, f)
+	h, _ := newTestHandler(t, seedDemo(t))
 	out := captureJournal(t)
-	rec := deliver(h, authedJSON(t, apiPrefix+"delete", pathRequest{Path: "k8s/demo"}))
+	rec := deliver(h, authedJSON(t, apiPrefix+"delete", nameRequest{Name: "demo"}))
 	if rec.Code != 200 || rec.Body.String() != "{\"deleted\":true}\n" {
 		t.Fatalf("delete: %d %s", rec.Code, rec.Body)
 	}
-	if !strings.Contains(out.String(), `INFO applied DELETE path="k8s/demo" user="alice"`) {
+	if !strings.Contains(out.String(), `INFO applied DELETE name="demo" user="alice"`) {
 		t.Fatalf("journal lacks the deletion: %s", out)
 	}
 	if strings.Contains(out.String(), markerValue) {
 		t.Fatal("a value reached the journal")
 	}
-	rec = deliver(h, authedJSON(t, apiPrefix+"delete", pathRequest{Path: "k8s/demo"}))
-	if rec.Code != http.StatusNotFound {
+	if rec := deliver(h, authedJSON(t, apiPrefix+"delete", nameRequest{Name: "demo"})); rec.Code != http.StatusNotFound {
 		t.Fatalf("second delete: %d", rec.Code)
 	}
-	rec = deliver(h, authedJSON(t, apiPrefix+"delete", pathRequest{Path: "bad//path"}))
-	if rec.Code != http.StatusBadRequest {
-		t.Fatalf("bad path delete: %d", rec.Code)
+	if rec := deliver(h, authedJSON(t, apiPrefix+"delete", nameRequest{Name: "a/../b"})); rec.Code != http.StatusBadRequest {
+		t.Fatalf("bad name delete: %d", rec.Code)
 	}
 }
 
@@ -221,7 +227,7 @@ func TestDeleteSecret(t *testing.T) {
 func TestCSRFRefused(t *testing.T) {
 	h, _ := newTestHandler(t, seedDemo(t))
 	for _, pair := range [][2]string{{"", ""}, {"a", "b"}, {"", testCSRF}} {
-		req := authedJSON(t, apiPrefix+"list", listRequest{})
+		req := authedJSON(t, apiPrefix+"list", emptyRequest{})
 		req.Header.Set("X-Expected-Csrf-Token", pair[0])
 		req.Header.Set("X-Provided-Csrf-Token", pair[1])
 		if rec := deliver(h, req); rec.Code != http.StatusForbidden {
@@ -234,20 +240,21 @@ func TestCSRFRefused(t *testing.T) {
 func TestDecodeJSONRefusals(t *testing.T) {
 	h, _ := newTestHandler(t, seedDemo(t))
 	bodies := map[string]int{
-		`{"folder":"k8s/","extra":1}`: http.StatusBadRequest,
-		`{"folder":"k8s/"} {}`:        http.StatusBadRequest,
-		`{"folder":`:                  http.StatusBadRequest,
-		``:                            http.StatusBadRequest,
-		`{"folder":"` + strings.Repeat("a", maxJSONBody) + `"}`: http.StatusRequestEntityTooLarge,
+		`{"name":"demo","extra":1}`: http.StatusBadRequest,
+		`{"name":"demo"} {}`:        http.StatusBadRequest,
+		`{"name":`:                  http.StatusBadRequest,
+		``:                          http.StatusBadRequest,
+		`{"x":"` + strings.Repeat("a", maxJSONBody) + `"}`: http.StatusRequestEntityTooLarge,
 	}
 	for body, want := range bodies {
-		req := authed(http.MethodPost, apiPrefix+"list", body)
-		if rec := deliver(h, req); rec.Code != want {
+		if rec := deliver(h, authed(http.MethodPost, apiPrefix+"describe", body)); rec.Code != want {
 			t.Fatalf("body %.30q: status %d, want %d", body, rec.Code, want)
 		}
 	}
-	rec := deliver(h, authedJSON(t, apiPrefix+"list", listRequest{Folder: "k8s/"}))
-	if rec.Code != 200 {
+	if rec := deliver(h, authed(http.MethodPost, apiPrefix+"list", `{"extra":1}`)); rec.Code != http.StatusBadRequest {
+		t.Fatalf("list with a field: %d", rec.Code)
+	}
+	if rec := deliver(h, authed(http.MethodPost, apiPrefix+"list", `{}`)); rec.Code != 200 {
 		t.Fatalf("valid list refused: %d", rec.Code)
 	}
 }
@@ -285,10 +292,19 @@ func TestClassify(t *testing.T) {
 	}
 }
 
-// TestSplitKeys sorts the keys and separates the folders from the secrets.
-func TestSplitKeys(t *testing.T) {
-	folders, names := splitKeys([]string{"b", "a/", "c"})
-	if strings.Join(folders, ",") != "a" || strings.Join(names, ",") != "b,c" {
-		t.Fatalf("splitKeys = %v %v", folders, names)
+// TestValueOf accepts exactly the key "value" and refuses other shapes with a sentence that names keys only.
+func TestValueOf(t *testing.T) {
+	if v, err := valueOf(map[string]string{"value": "x"}); err != nil || v != "x" {
+		t.Fatalf("single value = %q, %v", v, err)
+	}
+	for _, data := range []map[string]string{{"user": "u", "value": "SECRET-X"}, {"user": "SECRET-X"}, {}} {
+		_, err := valueOf(data)
+		var ae *apiError
+		if !errors.As(err, &ae) || ae.status != http.StatusConflict {
+			t.Fatalf("valueOf(%v) = %v, want a 409", data, err)
+		}
+		if strings.Contains(err.Error(), "SECRET-X") {
+			t.Fatalf("a value is named in %q", err)
+		}
 	}
 }

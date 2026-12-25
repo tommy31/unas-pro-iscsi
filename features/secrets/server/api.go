@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"sort"
 	"strings"
-	"sync"
 	"time"
 )
 
@@ -24,7 +23,6 @@ const (
 type api struct {
 	bao     *baoClient
 	tickets *ticketBook
-	folder  string
 }
 
 // apiError is a refusal of the service with its HTTP status and error code.
@@ -39,45 +37,34 @@ func (e *apiError) Error() string { return e.msg }
 
 // statusResponse is the answer of GET status.
 type statusResponse struct {
-	State            string `json:"state"`
-	Version          string `json:"version"`
-	KubernetesFolder string `json:"kubernetesFolder"`
+	State   string `json:"state"`
+	Version string `json:"version"`
 }
 
-// listRequest is the body of POST list.
-type listRequest struct {
-	Folder string `json:"folder"`
-}
+// emptyRequest is the body of POST list: no field.
+type emptyRequest struct{}
 
-// listResponse is the answer of POST list: folders and secrets, sorted by name.
+// listResponse is the answer of POST list: the secrets at the root of the mount, sorted by name.
 type listResponse struct {
-	Folder    string        `json:"folder"`
-	Folders   []folderEntry `json:"folders"`
 	Secrets   []secretEntry `json:"secrets"`
 	Truncated bool          `json:"truncated,omitempty"`
 }
 
-// folderEntry names a folder of a listed folder.
-type folderEntry struct {
-	Name string `json:"name"`
-}
-
-// secretEntry is a secret of a listed folder with its current version and update time.
+// secretEntry is a secret with its current version and update time.
 type secretEntry struct {
 	Name    string    `json:"name"`
 	Version int       `json:"version"`
 	Updated time.Time `json:"updated"`
 }
 
-// pathRequest is the body of POST describe and POST delete.
-type pathRequest struct {
-	Path string `json:"path"`
+// nameRequest is the body of POST describe and POST delete.
+type nameRequest struct {
+	Name string `json:"name"`
 }
 
-// describeResponse is the answer of POST describe: key names and versions, never values.
+// describeResponse is the answer of POST describe: versions and times, never a value.
 type describeResponse struct {
-	Path     string         `json:"path"`
-	Keys     []string       `json:"keys"`
+	Name     string         `json:"name"`
 	Version  int            `json:"version"`
 	Created  time.Time      `json:"created"`
 	Updated  time.Time      `json:"updated"`
@@ -94,8 +81,9 @@ type versionEntry struct {
 
 // ticketRequest is the body of POST tickets.
 type ticketRequest struct {
-	Action string `json:"action"`
-	Path   string `json:"path"`
+	Action    string `json:"action"`
+	Name      string `json:"name"`
+	MustBeNew bool   `json:"mustBeNew"`
 }
 
 // ticketResponse is the answer of POST tickets.
@@ -111,7 +99,7 @@ type deleteResponse struct {
 
 // status answers the state of the vault: running, sealed or stopped. It needs no CSRF token.
 func (a api) status(w http.ResponseWriter, req *http.Request) {
-	out := statusResponse{State: "stopped", KubernetesFolder: a.folder}
+	out := statusResponse{State: "stopped"}
 	info, err := a.bao.SealStatus(req.Context())
 	switch {
 	case errors.Is(err, errStopped):
@@ -148,85 +136,100 @@ func postCall[In, Out any](run func(*http.Request, In) (Out, error)) http.Handle
 	}
 }
 
-// list answers the folders and the secrets of a folder, sorted, at most maxListEntries of them.
-func (a api) list(req *http.Request, in listRequest) (listResponse, error) {
-	if err := validFolder(in.Folder); err != nil {
-		return listResponse{}, err
-	}
-	keys, err := a.bao.List(req.Context(), in.Folder)
+// list answers every secret of the mount with its full name, sorted, at most maxListEntries of them.
+func (a api) list(req *http.Request, _ emptyRequest) (listResponse, error) {
+	names, truncated, err := a.walkNames(req.Context())
 	if err != nil {
 		return listResponse{}, err
 	}
-	folders, names := splitKeys(keys)
-	out := listResponse{Folder: in.Folder, Folders: []folderEntry{}, Secrets: []secretEntry{}}
-	if len(folders)+len(names) > maxListEntries {
-		out.Truncated = true
-		folders = folders[:min(len(folders), maxListEntries)]
-		names = names[:maxListEntries-len(folders)]
-	}
-	for _, name := range folders {
-		out.Folders = append(out.Folders, folderEntry{Name: name})
-	}
-	metas, err := a.metadataOf(req.Context(), in.Folder, names)
+	metas, err := a.metadataOf(req.Context(), names)
 	if err != nil {
 		return listResponse{}, err
 	}
+	out := listResponse{Secrets: make([]secretEntry, 0, len(names)), Truncated: truncated}
 	for i, name := range names {
 		out.Secrets = append(out.Secrets, secretEntry{Name: name, Version: metas[i].Current, Updated: metas[i].Updated})
 	}
 	return out, nil
 }
 
-// splitKeys sorts the keys of a folder and splits the folders (keys ending in "/") from the secrets.
-func splitKeys(keys []string) (folders, names []string) {
-	sort.Strings(keys)
-	folders, names = []string{}, []string{}
-	for _, key := range keys {
-		if name, isFolder := strings.CutSuffix(key, "/"); isFolder {
-			folders = append(folders, name)
-		} else {
-			names = append(names, key)
-		}
-	}
-	return folders, names
-}
-
-// metadataOf reads the metadata of each secret of a folder, listConcurrency at a time, in the order of names.
-func (a api) metadataOf(ctx context.Context, folder string, names []string) ([]secretMeta, error) {
-	metas := make([]secretMeta, len(names))
-	errs := make([]error, len(names))
-	slots := make(chan struct{}, listConcurrency)
-	var wg sync.WaitGroup
-	for i, name := range names {
-		wg.Add(1)
-		slots <- struct{}{}
-		go func() {
-			defer wg.Done()
-			defer func() { <-slots }()
-			metas[i], errs[i] = a.bao.Metadata(ctx, folder+name)
-		}()
-	}
-	wg.Wait()
-	return metas, errors.Join(errs...)
-}
-
-// describe answers the key names, the versions and the times of a secret. No value leaves this function.
-func (a api) describe(req *http.Request, in pathRequest) (describeResponse, error) {
-	if err := validPath(in.Path); err != nil {
+// describe answers the versions and the times of a secret. It reads no value.
+func (a api) describe(req *http.Request, in nameRequest) (describeResponse, error) {
+	if err := validName(in.Name); err != nil {
 		return describeResponse{}, err
 	}
-	meta, err := a.bao.Metadata(req.Context(), in.Path)
-	if err != nil {
-		return describeResponse{}, err
-	}
-	data, err := a.bao.Read(req.Context(), in.Path)
+	meta, err := a.bao.Metadata(req.Context(), in.Name)
 	if err != nil {
 		return describeResponse{}, err
 	}
 	return describeResponse{
-		Path: in.Path, Keys: sortedKeys(data), Version: meta.Current,
-		Created: meta.Created, Updated: meta.Updated, Versions: meta.Versions,
+		Name: in.Name, Version: meta.Current, Created: meta.Created, Updated: meta.Updated, Versions: meta.Versions,
 	}, nil
+}
+
+// issueTicket answers a one-use ticket of the calling user for a view, compose, edit or save.
+func (a api) issueTicket(req *http.Request, in ticketRequest) (ticketResponse, error) {
+	if err := a.checkTicket(req.Context(), in); err != nil {
+		return ticketResponse{}, err
+	}
+	raw, expires, err := a.tickets.issue(req.Header.Get("X-UserId"), in.Action, in.Name, in.MustBeNew)
+	if err != nil {
+		return ticketResponse{}, err
+	}
+	return ticketResponse{Ticket: raw, Expires: expires}, nil
+}
+
+// checkTicket checks the action, the name and the flag of a ticket request. A view or an edit needs
+// a secret that exists; a compose takes no name; mustBeNew belongs to a save only.
+func (a api) checkTicket(ctx context.Context, in ticketRequest) error {
+	switch in.Action {
+	case "compose":
+		if in.Name != "" || in.MustBeNew {
+			return invalid("a compose ticket takes no name and no mustBeNew")
+		}
+		return nil
+	case "view", "edit":
+		if in.MustBeNew {
+			return invalid("mustBeNew belongs to save tickets only")
+		}
+		if err := validName(in.Name); err != nil {
+			return err
+		}
+		_, err := a.bao.Metadata(ctx, in.Name)
+		return err
+	case "save":
+		return validName(in.Name)
+	}
+	return invalid("action must be view, compose, edit or save")
+}
+
+// deleteSecret removes every version and the metadata of a secret, and journals the deletion.
+func (a api) deleteSecret(req *http.Request, in nameRequest) (deleteResponse, error) {
+	if err := validName(in.Name); err != nil {
+		return deleteResponse{}, err
+	}
+	if _, err := a.bao.Metadata(req.Context(), in.Name); err != nil {
+		return deleteResponse{}, err
+	}
+	if err := a.bao.Delete(req.Context(), in.Name); err != nil {
+		return deleteResponse{}, err
+	}
+	log.Printf("INFO applied DELETE name=%q user=%.64q", in.Name, req.Header.Get("X-UserId"))
+	return deleteResponse{Deleted: true}, nil
+}
+
+// valueOf returns the value of a secret written from this page: exactly one key, "value".
+// Any other shape is refused with a sentence that names its keys, never its values.
+func valueOf(data map[string]string) (string, error) {
+	if value, ok := data["value"]; ok && len(data) == 1 {
+		return value, nil
+	}
+	keys := sortedKeys(data)
+	if len(keys) == 0 {
+		return "", &apiError{http.StatusConflict, "ErrNotFromThisPage", "this secret was not written from this page: it holds no key"}
+	}
+	return "", &apiError{http.StatusConflict, "ErrNotFromThisPage",
+		"this secret was not written from this page: it holds the keys " + strings.Join(keys, ", ")}
 }
 
 // sortedKeys returns the names of data in order; the values are not copied.
@@ -237,41 +240,6 @@ func sortedKeys(data map[string]string) []string {
 	}
 	sort.Strings(keys)
 	return keys
-}
-
-// issueTicket answers a one-use ticket for a view or an edit of a path, bound to the calling user.
-func (a api) issueTicket(req *http.Request, in ticketRequest) (ticketResponse, error) {
-	if in.Action != "view" && in.Action != "edit" {
-		return ticketResponse{}, invalid("action must be view or edit")
-	}
-	if err := validPath(in.Path); err != nil {
-		return ticketResponse{}, err
-	}
-	if in.Action == "view" {
-		if _, err := a.bao.Metadata(req.Context(), in.Path); err != nil {
-			return ticketResponse{}, err
-		}
-	}
-	raw, expires, err := a.tickets.issue(req.Header.Get("X-UserId"), in.Action, in.Path)
-	if err != nil {
-		return ticketResponse{}, err
-	}
-	return ticketResponse{Ticket: raw, Expires: expires}, nil
-}
-
-// deleteSecret removes every version and the metadata of a secret, and journals the deletion.
-func (a api) deleteSecret(req *http.Request, in pathRequest) (deleteResponse, error) {
-	if err := validPath(in.Path); err != nil {
-		return deleteResponse{}, err
-	}
-	if _, err := a.bao.Metadata(req.Context(), in.Path); err != nil {
-		return deleteResponse{}, err
-	}
-	if err := a.bao.Delete(req.Context(), in.Path); err != nil {
-		return deleteResponse{}, err
-	}
-	log.Printf("INFO applied DELETE path=%q user=%.64q", in.Path, req.Header.Get("X-UserId"))
-	return deleteResponse{Deleted: true}, nil
 }
 
 // checkCSRF accepts a POST of the JSON API only with the CSRF token of its session.
@@ -312,7 +280,9 @@ func classify(err error) (int, string, string) {
 	case errors.As(err, &input):
 		return http.StatusBadRequest, "ErrBadRequest", input.msg
 	case errors.Is(err, errNotFound):
-		return http.StatusNotFound, "ErrNotFound", "no secret at this path"
+		return http.StatusNotFound, "ErrNotFound", "no secret with this name"
+	case errors.Is(err, errExists):
+		return http.StatusConflict, "ErrAlreadyExists", "a secret with this name already exists"
 	case errors.Is(err, errSealed):
 		return http.StatusServiceUnavailable, "ErrSealed", "the vault is sealed: unseal it before using secrets"
 	case errors.Is(err, errStopped):
@@ -347,7 +317,7 @@ func writeError(w http.ResponseWriter, status int, code, msg string) {
 	writeJSON(w, status, map[string]map[string]string{"err": {"code": code, "msg": msg}})
 }
 
-// writeJSON answers a JSON document with no-store caching.
+// writeJSON answers a JSON document.
 func writeJSON(w http.ResponseWriter, status int, value any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)

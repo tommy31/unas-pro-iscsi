@@ -58,7 +58,7 @@ func TestCallErrorMapping(t *testing.T) {
 				writeRaw(w, tt.status)
 			}))
 			t.Cleanup(srv.Close)
-			_, err := newBaoClient(srv.URL, "kv", testBaoToken).Read(context.Background(), "k8s/demo")
+			_, err := newBaoClient(srv.URL, "kv", testBaoToken).Read(context.Background(), "demo")
 			if !errors.Is(err, tt.want) {
 				t.Fatalf("Read = %v, want %v", err, tt.want)
 			}
@@ -78,7 +78,7 @@ func TestRedirectNotFollowed(t *testing.T) {
 		http.Redirect(w, r, target.URL, http.StatusFound)
 	}))
 	t.Cleanup(srv.Close)
-	if _, err := newBaoClient(srv.URL, "kv", testBaoToken).Metadata(context.Background(), "k8s/demo"); !errors.Is(err, errFailed) {
+	if _, err := newBaoClient(srv.URL, "kv", testBaoToken).Metadata(context.Background(), "demo"); !errors.Is(err, errFailed) {
 		t.Fatalf("Metadata = %v, want errFailed", err)
 	}
 	if hits != 0 {
@@ -107,21 +107,21 @@ func TestMalformedAnswers(t *testing.T) {
 	if _, err := c.SealStatus(context.Background()); !errors.Is(err, errFailed) {
 		t.Fatalf("seal status = %v", err)
 	}
-	if _, err := c.List(context.Background(), "k8s/"); !errors.Is(err, errFailed) {
+	if _, err := c.List(context.Background(), ""); !errors.Is(err, errFailed) {
 		t.Fatalf("list = %v", err)
 	}
-	if _, err := c.Read(context.Background(), "k8s/demo"); !errors.Is(err, errFailed) || strings.Contains(err.Error(), bodyMarker) {
+	if _, err := c.Read(context.Background(), "demo"); !errors.Is(err, errFailed) || strings.Contains(err.Error(), bodyMarker) {
 		t.Fatalf("read = %v", err)
 	}
-	if _, err := c.Metadata(context.Background(), "k8s/demo"); !errors.Is(err, errFailed) {
+	if _, err := c.Metadata(context.Background(), "demo"); !errors.Is(err, errFailed) {
 		t.Fatalf("metadata = %v", err)
 	}
 }
 
-// TestListMissingFolder answers a folder with no secret as empty, not as an error.
-func TestListMissingFolder(t *testing.T) {
+// TestListEmptyMount answers an empty mount as no keys, not as an error.
+func TestListEmptyMount(t *testing.T) {
 	f := newFakeBao(t)
-	keys, err := newBaoClient(f.server.URL, "kv", testBaoToken).List(context.Background(), "nothing/")
+	keys, err := newBaoClient(f.server.URL, "kv", testBaoToken).List(context.Background(), "")
 	if err != nil || len(keys) != 0 {
 		t.Fatalf("List = %v, %v", keys, err)
 	}
@@ -161,16 +161,16 @@ func TestTextOf(t *testing.T) {
 func TestWriteAndDelete(t *testing.T) {
 	f := newFakeBao(t)
 	c := newBaoClient(f.server.URL, "kv", testBaoToken)
-	if err := c.Write(context.Background(), "k8s/demo", map[string]string{"a": "1"}); err != nil {
+	if err := c.Write(context.Background(), "demo", map[string]string{"a": "1"}, false); err != nil {
 		t.Fatal(err)
 	}
-	if f.versionCount("k8s/demo") != 1 {
+	if f.versionCount("demo") != 1 {
 		t.Fatal("write did not store a version")
 	}
-	if err := c.Delete(context.Background(), "k8s/demo"); err != nil {
+	if err := c.Delete(context.Background(), "demo"); err != nil {
 		t.Fatal(err)
 	}
-	if err := c.Delete(context.Background(), "k8s/demo"); err != nil {
+	if err := c.Delete(context.Background(), "demo"); err != nil {
 		t.Fatalf("delete of a missing secret = %v, want 204 as OpenBao answers", err)
 	}
 }
