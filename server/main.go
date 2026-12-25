@@ -223,6 +223,9 @@ func newServer(addr string, rec *recorder, a api, wr *writer) *http.Server {
 	mux.HandleFunc("GET "+chapRoute, a.getCHAP)
 	mux.HandleFunc("GET "+snapshotsRoute, a.getSnapshots)
 	mux.HandleFunc("GET "+usageRoute, slow(a.getSnapshotUsage))
+	if a.metrics != nil {
+		mux.HandleFunc("GET "+metricsRoute, a.metrics.get)
+	}
 	if wr != nil && len(wr.roles) > 0 {
 		wr.routes(mux)
 	} else {
@@ -254,6 +257,7 @@ func run(ctx context.Context, s settings) error {
 	rec := &recorder{out: out, now: time.Now}
 	read := api{lio: lioReader{root: s.configfs}, poolID: s.poolID, nics: systemNICs, extents: fileExtents}
 	read.s3 = s3Config{settings: s.s3Settings, dir: s.s3Dir}
+	read.metrics = &metrics{lio: read.lio, extents: fileExtents, volume: volumeSpace, now: time.Now}
 	var wr *writer
 	if s.writeRoles != "" || s.csiAddr != "" {
 		wr = &writer{
@@ -262,17 +266,22 @@ func run(ctx context.Context, s settings) error {
 		}
 	}
 	work, stopWork := context.WithCancel(ctx)
-	scheduler := make(chan struct{})
+	scheduler, sampler := make(chan struct{}), make(chan struct{})
 	go func() {
 		defer close(scheduler)
 		if wr != nil {
 			wr.runSchedules(work, scheduleTick)
 		}
 	}()
+	go func() {
+		defer close(sampler)
+		read.metrics.run(work, sampleEvery, spaceEvery)
+	}()
 	// A scheduled snapshot in progress ends before the service does.
 	defer func() {
 		stopWork()
 		<-scheduler
+		<-sampler
 	}()
 	servers := []*http.Server{newServer(s.addr, rec, read, wr)}
 	if s.csiAddr != "" {
