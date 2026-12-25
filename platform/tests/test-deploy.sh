@@ -164,7 +164,7 @@ check "the unit is not copied" test ! -e "$BASE/units/unas-draft.service"
 check "the rule is not copied" test ! -e "$BASE/nginx/shared-runnable-draft.conf"
 check "says which unit was left out" grep -q "not copied: features/draft/nas/units/unas-draft.service" "$TREE/output"
 check "says which rule was left out" grep -q "not copied: features/draft/nas/nginx/shared-runnable-draft.conf" "$TREE/output"
-check "the units of the kit are still copied" test -r "$BASE/units/unas-iscsid.service"
+check "the units of the kit are still copied" test -r "$BASE/units/unas-kitd.service"
 check "the rules of the kit are still copied" test -r "$BASE/nginx/shared-runnable-iscsi-csi.conf"
 
 echo "== first copy, with SSH options"
