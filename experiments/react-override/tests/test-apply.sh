@@ -77,7 +77,7 @@ drive_ships() { printf '%s\n//# sourceMappingURL=%s.map' "$1" "$SCRIPT" > "$DRIV
 # Copy the files of the test where apply.sh expects them, as the deployment does.
 deploy() {
     mkdir -p "$BASE"
-    cp "$SRC/apply.sh" "$SRC/remove.sh" "$SRC/override.js" "$SRC/shared-runnable-unas-kit-override.conf" "$BASE/"
+    cp "$SRC/apply.sh" "$SRC/remove.sh" "$SRC/shared-runnable-unas-kit-override.conf" "$WORK/out/unas-kit-override.js" "$WORK/out/unas-kit-override.js.sha256" "$BASE/"
     chmod 700 "$BASE"
 }
 
@@ -115,8 +115,9 @@ http {
 CONF
 printf '{"manifest":{"ui":{"dir":"./ui","index":"%s"}}}' "$SCRIPT" > "$DRIVE/config/config.json"
 drive_ships "self[\"$CHUNKS\"]=self[\"$CHUNKS\"]||[];self[\"$CHUNKS\"].push([]);"
+node "$SRC/build.js" "$WORK/out" > "$WORK/build.log" 2>&1 || stop "build.js does not build the override: $(cat "$WORK/build.log")"
 # The override as apply.sh must install it: with the name of the chunk list of this Drive.
-sed "s|@DRIVE_CHUNKS@|$CHUNKS|g" "$SRC/override.js" > "$WORK/override.js"
+sed "s|@DRIVE_CHUNKS@|$CHUNKS|g" "$WORK/out/unas-kit-override.js" > "$WORK/override.js"
 echo 'window.chunk = true;' > "$DRIVE/ui/drive.1.chunk.js"
 nginx || stop "nginx did not start with the stand-in rules of Drive"
 eventually answers 200 "/app-assets/drive/$SCRIPT" || stop "nginx does not answer on $URL"
@@ -153,10 +154,18 @@ check "the directory of the test is gone" [ ! -e "$BASE" ]
 
 echo "== refusals: nothing is installed"
 deploy
-touch "$DEST/shared-runnable-iscsi-ext.conf"
-check "refused while unas-pro-kit extends the script" refuses "uninstall it first" bash "$BASE/apply.sh"
-check "nothing installed next to the rule of the kit" nothing_installed
-mv "$DEST/shared-runnable-iscsi-ext.conf" "$WORK/"
+echo '// changed by hand' >> "$BASE/unas-kit-override.js"
+check "refused when the override is not the script the build made" refuses "is not the script build.js made" bash "$BASE/apply.sh"
+deploy
+mv "$BASE/unas-kit-override.js.sha256" "$WORK/"
+check "refused when the override comes without its mark" refuses "missing $BASE/unas-kit-override.js.sha256" bash "$BASE/apply.sh"
+deploy
+touch "$DEST/shared-runnable-iscsi-ext.conf" "$DEST/unas-iscsi-ext-loader.js"
+check "applies where unas-pro-kit extends the script" bash "$BASE/apply.sh"
+check "the extension of the kit is out of nginx" test ! -e "$DEST/shared-runnable-iscsi-ext.conf" -a ! -e "$DEST/unas-iscsi-ext-loader.js"
+check "the extension of the kit is held" test -e "$BASE/held/shared-runnable-iscsi-ext.conf" -a -e "$BASE/held/unas-iscsi-ext-loader.js"
+bash "$BASE/remove.sh" > /dev/null
+deploy
 printf '{"manifest":{"ui":{"index":"missing-1.0.0.js"}}}' > "$DRIVE/config/config.json"
 check "refused when the manifest names a script that is not there" refuses "which is not in" bash "$BASE/apply.sh"
 printf '{"manifest":{"ui":{"index":"../etc/passwd"}}}' > "$DRIVE/config/config.json"
