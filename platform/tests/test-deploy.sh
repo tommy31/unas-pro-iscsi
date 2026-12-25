@@ -2,10 +2,10 @@
 # Test deploy.sh against a fake ssh that runs the remote commands in this container, which plays the NAS.
 # Each case deploys from its own copy of the repository.
 # Usage (deploy.sh writes to /persistent/unas-iscsi, so run it in a disposable container):
-#   docker run --rm -v "$PWD:/repo:ro" debian:trixie bash /repo/tests/test-deploy.sh
+#   docker run --rm -v "$PWD:/repo:ro" debian:trixie bash /repo/platform/tests/test-deploy.sh
 set -uo pipefail
 
-REPO=$(cd "$(dirname "$0")/.." && pwd)
+REPO=$(cd "$(dirname "$0")/../.." && pwd)
 BASE=/persistent/unas-iscsi
 KERNEL=$(uname -r)
 SCRIPTS="install.sh load-modules.sh nginx-apply.sh create-lun-storage.sh uninstall.sh s3-install.sh s3-uninstall.sh"
@@ -31,9 +31,9 @@ new_case() {
     BIN=$TREE/bin
     mkdir -p "$TREE/out/ui" "$TREE/out/modules/$KERNEL" "$BIN"
     cp "$REPO/deploy.sh" "$TREE/"
-    cp -R "$REPO/nas" "$TREE/nas"
-    printf 'POOL_UUID=11111111-2222-3333-4444-555555555555\n' > "$TREE/nas/settings.env"
-    chmod 644 "$TREE/nas/settings.env"
+    cp -R "$REPO/platform" "$REPO/features" "$TREE/"
+    printf 'POOL_UUID=11111111-2222-3333-4444-555555555555\n' > "$TREE/platform/nas/settings.env"
+    chmod 644 "$TREE/platform/nas/settings.env"
     printf '#!/bin/sh\n' > "$TREE/out/ui/unas-iscsid"
     chmod 755 "$TREE/out/ui/unas-iscsid"
     for name in target_core_mod target_core_file iscsi_target_mod; do
@@ -85,8 +85,15 @@ scripts_deployed() {
     done
 }
 
-# Tell whether the units and nginx rules on the NAS are the ones of the repository.
-units_and_rules_deployed() { diff -r "$TREE/nas/units" "$BASE/units" > /dev/null && diff -r "$TREE/nas/nginx" "$BASE/nginx" > /dev/null; }
+# Tell whether the units and nginx rules on the NAS are exactly the ones of the platform and of the features.
+units_and_rules_deployed() {
+    local kind
+    for kind in units nginx; do
+        mkdir -p "$TREE/expected/$kind"
+        cp "$TREE"/platform/nas/$kind/* "$TREE"/features/*/nas/$kind/* "$TREE/expected/$kind/" || return 1
+        diff -r "$TREE/expected/$kind" "$BASE/$kind" > /dev/null || return 1
+    done
+}
 
 # Tell whether the modules on the NAS match their checksums and come from this case.
 modules_deployed() { (cd "$BASE/modules/$KERNEL" && sha256sum --quiet -c SHA256SUMS) && grep -q "$TREE" "$BASE/modules/$KERNEL/target_core_mod.ko"; }
@@ -102,7 +109,7 @@ check "ssh never called" ssh_untouched
 
 echo "== settings not filled in"
 new_case
-mv "$TREE/nas/settings.env" "$TREE/settings.moved"
+mv "$TREE/platform/nas/settings.env" "$TREE/settings.moved"
 run_deploy root@nas
 check "stops, names settings.env.example" failed_with "settings.env.example"
 check "ssh never called" ssh_untouched
@@ -128,18 +135,27 @@ run_deploy root@nas
 check "stops, names the kernel of the NAS" failed_with "($KERNEL)"
 check "nothing copied" test ! -e "$BASE"
 
+echo "== the same file in two features"
+new_case
+cp "$TREE/features/s3/nas/units/unas-s3.service" "$TREE/features/iscsi/nas/units/"
+run_deploy root@nas
+check "stops, names the file" failed_with "same file is in two nas directories.*units/unas-s3.service"
+check "ssh never called" ssh_untouched
+
 echo "== first copy, with SSH options"
 new_case
+mkdir "$TREE/features/iscsi/nas/ui/__pycache__" && touch "$TREE/features/iscsi/nas/ui/__pycache__/lio_apply.pyc"
 run_deploy root@nas -i /keys/unas -p 2222
 check "exit status 0" succeeded
 check "SSH options passed on, before the address" grep -q -- "-i /keys/unas -p 2222 root@nas " "$CALLS"
 check "directory reserved to root" root_with_mode "$BASE" 700
 check "seven scripts, executable, owned by root" scripts_deployed
 check "settings readable by root only" root_with_mode "$BASE/settings.env" 600
-check "settings are the ones of the repository" cmp -s "$TREE/nas/settings.env" "$BASE/settings.env"
+check "settings are the ones of the repository" cmp -s "$TREE/platform/nas/settings.env" "$BASE/settings.env"
 check "units and nginx rules copied" units_and_rules_deployed
 check "service binary executable" root_with_mode "$BASE/ui/unas-iscsid" 755
-check "LIO helper copied" cmp -s "$TREE/nas/ui/lio_apply.py" "$BASE/ui/lio_apply.py"
+check "LIO helper copied" cmp -s "$TREE/features/iscsi/nas/ui/lio_apply.py" "$BASE/ui/lio_apply.py"
+check "Python cache not copied" test ! -e "$BASE/ui/__pycache__"
 check "modules copied, checksums match" modules_deployed
 check "settings example not copied" test ! -e "$BASE/settings.env.example"
 check "helper tests not copied" test ! -e "$BASE/ui/test_lio_apply.py"

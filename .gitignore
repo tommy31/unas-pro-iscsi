@@ -4,5 +4,5 @@ from-unas/
 out/
 __pycache__/
 .DS_Store
-# Settings of one NAS: copied from nas/settings.env.example and filled in locally.
-nas/settings.env
+# Settings of one NAS: copied from platform/nas/settings.env.example and filled in locally.
+platform/nas/settings.env

@@ -2,10 +2,11 @@
 # Test install.sh against fake systemctl, targetctl, mountpoint, findmnt and btrfs. Each case runs a copy of the
 # script pointed at its own temporary root: nothing is written outside it.
 # Usage (the script under test requires root, so run it in a container):
-#   docker run --rm -v "$PWD:/repo:ro" debian:trixie bash /repo/tests/test-install.sh
+#   docker run --rm -v "$PWD:/repo:ro" debian:trixie bash /repo/platform/tests/test-install.sh
 set -uo pipefail
 
-NAS=$(cd "$(dirname "$0")/../nas" && pwd)
+REPO=$(cd "$(dirname "$0")/../.." && pwd)
+NAS=$REPO/platform/nas
 UUID=11111111-2222-3333-4444-555555555555
 UNITS="unas-iscsi-modules.service mnt-iscsi.mount unas-iscsi-backup.path unas-iscsi-backup.service unas-iscsid.service unas-iscsi-nginx.service"
 failures=0
@@ -33,9 +34,12 @@ new_case() {
     STATE=$ROOT/state
     BIN=$ROOT/bin
     mkdir -p "$BASE/ui" "$BASE/modules/$(uname -r)" "$UNITDIR" "$STATE" "$BIN"
-    cp "$NAS/load-modules.sh" "$NAS/nginx-apply.sh" "$BASE/"
-    cp -R "$NAS/units" "$NAS/nginx" "$BASE/"
-    cp "$NAS/ui/lio_apply.py" "$BASE/ui/"
+    # The files deploy.sh gathers from the platform and from the features.
+    mkdir -p "$BASE/units" "$BASE/nginx"
+    cp "$REPO/features/iscsi/nas/load-modules.sh" "$NAS/nginx-apply.sh" "$BASE/"
+    cp "$NAS"/units/* "$REPO"/features/*/nas/units/* "$BASE/units/"
+    cp "$NAS"/nginx/* "$REPO"/features/*/nas/nginx/* "$BASE/nginx/"
+    cp "$REPO/features/iscsi/nas/ui/lio_apply.py" "$BASE/ui/"
     printf '#!/bin/sh\n' > "$BASE/ui/unas-iscsid"
     chmod 755 "$BASE/ui/unas-iscsid"
     printf 'POOL_UUID=%s\n' "$UUID" > "$BASE/settings.env"

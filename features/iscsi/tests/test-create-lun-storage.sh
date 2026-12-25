@@ -2,7 +2,7 @@
 # Test create-lun-storage.sh against a real btrfs pool made on a loop device, laid out like the NAS:
 # the subvolume @unifi mounted on /volume/<pool identifier>.
 # Usage (it mounts file systems, so run it in a privileged, disposable container):
-#   docker run --rm --privileged -v "$PWD:/repo:ro" debian:trixie bash /repo/tests/test-create-lun-storage.sh
+#   docker run --rm --privileged -v "$PWD:/repo:ro" debian:trixie bash /repo/features/iscsi/tests/test-create-lun-storage.sh
 set -uo pipefail
 
 SCRIPT=$(cd "$(dirname "$0")/../nas" && pwd)/create-lun-storage.sh

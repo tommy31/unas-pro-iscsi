@@ -1,13 +1,13 @@
 #!/bin/bash
 # Test the API of the S3 page for real: unas-iscsid, built from server/, talks to the rclone release the NAS
-# ships, started with the options of nas/units/unas-s3.service, and curl plays nginx and the page.
+# ships, started with the options of features/s3/nas/units/unas-s3.service, and curl plays nginx and the page.
 # Usage, from the root of the repository (the container is disposable):
-#   docker build -q -t unas-s3-page-test -f tests/s3-page.Dockerfile tests
-#   docker run --rm -v "$PWD:/repo:ro" unas-s3-page-test bash /repo/tests/test-s3-page.sh
+#   docker build -q -t unas-s3-page-test -f features/s3/tests/s3-page.Dockerfile features/s3/tests
+#   docker run --rm -v "$PWD:/repo:ro" unas-s3-page-test bash /repo/features/s3/tests/test-s3-page.sh
 set -uo pipefail
 
-REPO=$(cd "$(dirname "$0")/.." && pwd)
-UNIT=$REPO/nas/units/unas-s3.service
+REPO=$(cd "$(dirname "$0")/../../.." && pwd)
+UNIT=$REPO/features/s3/nas/units/unas-s3.service
 PORT=9000
 # nginx strips /proxy/drive before it passes a call on to the service.
 API=http://127.0.0.1:16090/api/v2/iscsi/ext/s3

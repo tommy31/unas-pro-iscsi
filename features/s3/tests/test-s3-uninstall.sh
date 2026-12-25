@@ -2,7 +2,7 @@
 # Test s3-uninstall.sh against a fake systemctl. Each case runs a copy of the script pointed at its own
 # temporary root: nothing is written outside it.
 # Usage (the script under test requires root, so run it in a container):
-#   docker run --rm -v "$PWD:/repo:ro" debian:trixie bash /repo/tests/test-s3-uninstall.sh
+#   docker run --rm -v "$PWD:/repo:ro" debian:trixie bash /repo/features/s3/tests/test-s3-uninstall.sh
 set -uo pipefail
 
 NAS=$(cd "$(dirname "$0")/../nas" && pwd)

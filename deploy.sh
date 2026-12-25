@@ -1,14 +1,16 @@
 #!/bin/bash
-# Copy the iSCSI integration to a UNAS over SSH: scripts, units, nginx rules, settings, kernel modules
-# and the service binary. Nothing is installed or started: run create-lun-storage.sh (once) and
-# install.sh on the NAS afterwards.
+# Copy the kit to a UNAS over SSH: scripts, units, nginx rules, settings, kernel modules and the service
+# binary. Nothing is installed or started: run create-lun-storage.sh (once) and install.sh on the NAS
+# afterwards.
+# The files for the NAS are in platform/nas and in the nas directory of each feature. They all land in
+# one directory of the NAS: scripts at its root, units in units/, nginx rules in nginx/, helpers in ui/.
 # Usage: ./deploy.sh root@<nas address> [ssh options...]
 # Example: ./deploy.sh root@192.168.1.106 -i ~/.ssh/unas
 set -euo pipefail
 
 HERE=$(cd "$(dirname "$0")" && pwd)
 BASE=/persistent/unas-iscsi
-SCRIPTS="install.sh load-modules.sh nginx-apply.sh create-lun-storage.sh uninstall.sh s3-install.sh s3-uninstall.sh"
+SETTINGS=$HERE/platform/nas/settings.env
 
 # Print an error with its remediation and stop.
 fail() { echo "deploy: ERROR: $*" >&2; exit 1; }
@@ -17,13 +19,38 @@ fail() { echo "deploy: ERROR: $*" >&2; exit 1; }
 # The array expansion is written for bash 3.2 (macOS), where an empty array counts as unset.
 remote() { ssh -o BatchMode=yes -o ConnectTimeout=10 ${SSH_OPTIONS[@]+"${SSH_OPTIONS[@]}"} "$TARGET" "$@"; }
 
-# Send files of one local directory into one directory of the NAS, owned by root there.
+# Send files into one directory of the NAS, owned by root there. The files are named the way tar takes
+# them: "-C <local directory>" followed by names inside it, as many times as needed.
 # tar replaces a file by removing it first, which also works for the binary of a running service.
 send() {
-    local from=$1 to=$2
-    shift 2
-    COPYFILE_DISABLE=1 tar --no-xattrs -C "$from" -cf - "$@" | remote "tar --no-same-owner -C '$to' -xf -" \
-        || fail "could not copy from $from to $TARGET:$to; see the error above"
+    local to=$1
+    shift
+    COPYFILE_DISABLE=1 tar --no-xattrs --exclude __pycache__ --exclude .DS_Store -cf - "$@" | remote "tar --no-same-owner -C '$to' -xf -" \
+        || fail "could not copy to $TARGET:$to; see the error above"
+}
+
+# List what the platform and the features send to the NAS: MEMBERS for tar, SCRIPTS to make executable.
+# Two directories holding the same file would overwrite each other on the NAS: that stops the copy.
+collect() {
+    local dir path seen duplicates
+    MEMBERS=()
+    SCRIPTS=""
+    seen=""
+    for dir in "$HERE/platform/nas" "$HERE"/features/*/nas; do
+        [ -d "$dir" ] || continue
+        MEMBERS+=(-C "$dir")
+        for path in "$dir"/*.sh "$dir/units" "$dir/nginx" "$dir/ui"; do
+            [ -e "$path" ] || continue
+            MEMBERS+=("$(basename "$path")")
+            case $path in *.sh) SCRIPTS="$SCRIPTS $(basename "$path")" ;; esac
+        done
+        seen="$seen$(cd "$dir" && find . -type f ! -name .DS_Store ! -path '*/__pycache__/*' \
+            \( -name '*.sh' -o -path './units/*' -o -path './nginx/*' -o -path './ui/*' \))
+"
+    done
+    duplicates=$(printf '%s' "$seen" | sort | uniq -d)
+    [ -z "$duplicates" ] || fail "the same file is in two nas directories of the repository: $(printf '%s' "$duplicates" | tr '\n' ' ')"
+    [ -n "$SCRIPTS" ] || fail "no script found under platform/nas and features/*/nas; run deploy.sh from a complete copy of the repository"
 }
 
 [ $# -ge 1 ] || fail "usage: ./deploy.sh root@<nas address> [ssh options...]"
@@ -31,18 +58,17 @@ TARGET=$1
 shift
 SSH_OPTIONS=("$@")
 
-[ -r "$HERE/nas/settings.env" ] || fail "missing nas/settings.env; copy nas/settings.env.example to it and set POOL_UUID"
+[ -r "$SETTINGS" ] || fail "missing platform/nas/settings.env; copy platform/nas/settings.env.example to it and set POOL_UUID"
+collect
 [ -x "$HERE/out/ui/unas-iscsid" ] || fail "missing out/ui/unas-iscsid; build the service first (see README)"
 KERNEL=$(remote uname -r) || fail "cannot run a command on $TARGET over SSH"
 MODULES=$HERE/out/modules/$KERNEL
-[ -r "$MODULES/SHA256SUMS" ] || fail "no modules built for the kernel of the NAS ($KERNEL) in out/modules; run build.sh (see README)"
+[ -r "$MODULES/SHA256SUMS" ] || fail "no modules built for the kernel of the NAS ($KERNEL) in out/modules; run features/iscsi/modules/build.sh (see README)"
 
 remote "mkdir -p '$BASE' && chmod 700 '$BASE' && mkdir -p '$BASE/ui' '$BASE/modules/$KERNEL'"
-# shellcheck disable=SC2086
-send "$HERE/nas" "$BASE" $SCRIPTS settings.env units nginx
-send "$HERE/nas/ui" "$BASE/ui" lio_apply.py
-send "$HERE/out/ui" "$BASE/ui" unas-iscsid
-send "$MODULES" "$BASE/modules/$KERNEL" .
+send "$BASE" "${MEMBERS[@]}" -C "$(dirname "$SETTINGS")" settings.env
+send "$BASE/ui" -C "$HERE/out/ui" unas-iscsid
+send "$BASE/modules/$KERNEL" -C "$MODULES" .
 remote "cd '$BASE' && chmod 755 $SCRIPTS ui/unas-iscsid && chmod 600 settings.env && cd 'modules/$KERNEL' && sha256sum --quiet -c SHA256SUMS" \
     || fail "the files on $TARGET do not match; run deploy.sh again"
 
