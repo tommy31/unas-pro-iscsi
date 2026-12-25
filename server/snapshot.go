@@ -287,22 +287,32 @@ func (wr *writer) deleteSnapshots(_ context.Context, id string, _ json.RawMessag
 	if err != nil {
 		return nil, err
 	}
-	all, err := listSnapshots(b)
+	deleted, err := removeSnapshots(b)
 	if err != nil {
 		return nil, err
+	}
+	return map[string]int{"deleted": deleted}, nil
+}
+
+// removeSnapshots deletes every snapshot of a LUN, then their directory, and
+// returns how many it deleted.
+func removeSnapshots(b backstore) (int, error) {
+	all, err := listSnapshots(b)
+	if err != nil {
+		return 0, err
 	}
 	dir := snapshotsOf(b)
 	for _, snap := range all {
 		if err := os.Remove(filepath.Join(dir, snap.ID+".img")); err != nil {
-			return nil, fmt.Errorf("delete snapshot %s of %s: %w", snap.ID, b.Name, err)
+			return 0, fmt.Errorf("delete snapshot %s of %s: %w", snap.ID, b.Name, err)
 		}
 	}
 	// A directory that holds files that are not snapshots is left with them.
 	err = os.Remove(dir)
 	if err != nil && !errors.Is(err, os.ErrNotExist) && !errors.Is(err, syscall.ENOTEMPTY) {
-		return nil, fmt.Errorf("remove the snapshot directory of %s: %w", b.Name, err)
+		return 0, fmt.Errorf("remove the snapshot directory of %s: %w", b.Name, err)
 	}
-	return map[string]int{"deleted": len(all)}, nil
+	return len(all), nil
 }
 
 // restoreSnapshot answers POST /ext/luns/{id}/snapshots/{snap}/restore: it

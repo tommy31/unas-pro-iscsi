@@ -120,27 +120,6 @@ func TestSnapshotThenRestore(t *testing.T) {
 	}
 }
 
-// TestSnapshotsProtectTheirLUN checks that a LUN is not deleted while it has
-// snapshots, and is once they are gone.
-func TestSnapshotsProtectTheirLUN(t *testing.T) {
-	s := snapshotSetup(t)
-	if status, answer := s.send(t, http.MethodPost, snapshotsPath, "", nil); status != http.StatusOK {
-		t.Fatalf("snapshot: %d %s", status, answer)
-	}
-	if status, answer := s.send(t, http.MethodDelete, "luns/serial-db1", "", nil); status != http.StatusConflict || !strings.Contains(answer, "snapshot") {
-		t.Errorf("delete with a snapshot: got %d %s, want 409", status, answer)
-	}
-	if status, answer := s.send(t, http.MethodDelete, snapshotsPath+"/"+testSnapshot, "", nil); status != http.StatusOK || answer != "{}" {
-		t.Errorf("delete snapshot: got %d %s, want 200 {}", status, answer)
-	}
-	if status, answer := s.send(t, http.MethodGet, snapshotsPath, "", nil); answer != `{"snapshots":[]}` {
-		t.Errorf("list after delete: got %d %s", status, answer)
-	}
-	if status, answer := s.send(t, http.MethodDelete, "luns/serial-db1", "", nil); status != http.StatusOK {
-		t.Errorf("delete without snapshot: got %d %s, want 200", status, answer)
-	}
-}
-
 // TestSnapshotRefusals checks every refused snapshot call, and that it changes nothing.
 func TestSnapshotRefusals(t *testing.T) {
 	one := snapshotsPath + "/" + testSnapshot

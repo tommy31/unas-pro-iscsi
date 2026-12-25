@@ -207,6 +207,21 @@ func (wr *writer) setSchedule(_ context.Context, id string, body json.RawMessage
 	return wr.scheduleAnswer(id, plans), nil
 }
 
+// dropSchedule forgets the snapshot schedule of a LUN that is deleted. A LUN
+// without a schedule changes nothing.
+func (wr *writer) dropSchedule(id string) error {
+	plans, err := loadSchedules(wr.lunDir)
+	if err != nil {
+		return err
+	}
+	if _, planned := plans[id]; !planned {
+		return nil
+	}
+	delete(plans, id)
+	delete(wr.attempts, id)
+	return saveSchedules(wr.lunDir, plans)
+}
+
 // currentPlans reads the schedules, without those of LUNs that no longer exist.
 func (wr *writer) currentPlans() (map[string]plan, error) {
 	plans, err := loadSchedules(wr.lunDir)
