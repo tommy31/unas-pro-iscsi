@@ -1,10 +1,10 @@
-// Command unas-secretsd keeps the secrets of the Kubernetes folder of Drive in an
+// Command unas-secretsd keeps the secrets of the UniFi Drive Secrets page in an
 // OpenBao key/value vault and answers the calls of the Secrets page of the UniFi
 // Drive web UI.
 //
 // The JSON answers carry names, versions and times only. A value leaves the
-// service only inside the HTML of a view or edit frame, which the page shows in
-// a sandboxed iframe, and only for the one-use ticket that the page asked for.
+// service only inside the HTML of a view frame, and enters it only through the
+// edit form; both are sandboxed iframes and both need a one-use ticket.
 package main
 
 import (
@@ -52,18 +52,21 @@ func noStore(next http.Handler) http.Handler {
 	})
 }
 
-// newHandler routes the calls of the API and the frames; every other call under the prefix is refused.
+// newHandler routes the calls of the service. Every route is behind the UniFi OS user and role
+// checks except frame/save, which is guarded by its one-use ticket alone (see frameSave).
 func newHandler(a api, readRoles []string) http.Handler {
-	mux := http.NewServeMux()
-	mux.HandleFunc("GET "+apiPrefix+"status", a.status)
-	mux.HandleFunc("POST "+apiPrefix+"list", postCall(a.list))
-	mux.HandleFunc("POST "+apiPrefix+"describe", postCall(a.describe))
-	mux.HandleFunc("POST "+apiPrefix+"tickets", postCall(a.issueTicket))
-	mux.HandleFunc("POST "+apiPrefix+"delete", postCall(a.deleteSecret))
-	mux.HandleFunc("GET "+apiPrefix+"frame", a.frameGet)
-	mux.HandleFunc("POST "+apiPrefix+"frame", a.framePost)
-	mux.HandleFunc(apiPrefix, notFound)
-	return noStore(requireUser(requireRole(readRoles, mux)))
+	guarded := http.NewServeMux()
+	guarded.HandleFunc("GET "+apiPrefix+"status", a.status)
+	guarded.HandleFunc("POST "+apiPrefix+"list", postCall(a.list))
+	guarded.HandleFunc("POST "+apiPrefix+"describe", postCall(a.describe))
+	guarded.HandleFunc("POST "+apiPrefix+"tickets", postCall(a.issueTicket))
+	guarded.HandleFunc("POST "+apiPrefix+"delete", postCall(a.deleteSecret))
+	guarded.HandleFunc("GET "+apiPrefix+"frame", a.frameGet)
+	guarded.HandleFunc(apiPrefix, notFound)
+	root := http.NewServeMux()
+	root.HandleFunc(apiPrefix+"frame/save", a.frameSave)
+	root.Handle("/", requireUser(requireRole(readRoles, guarded)))
+	return noStore(root)
 }
 
 // notFound answers a call the service does not know, in the error format of the API.
@@ -95,7 +98,7 @@ func run(ctx context.Context, s settings) error {
 	if err != nil {
 		return err
 	}
-	a := api{bao: newBaoClient(s.baoAddr, s.mount, token), tickets: newTicketBook(time.Now), folder: s.kubernetesFolder}
+	a := api{bao: newBaoClient(s.baoAddr, s.mount, token), tickets: newTicketBook(time.Now)}
 	srv := &http.Server{
 		Addr:              s.listen,
 		Handler:           newHandler(a, roles),
@@ -104,7 +107,7 @@ func run(ctx context.Context, s settings) error {
 		WriteTimeout:      20 * time.Second,
 		IdleTimeout:       60 * time.Second,
 	}
-	log.Printf("INFO listening on %s, vault %s, mount %s, folder %s, read roles %q", s.listen, s.baoAddr, s.mount, s.kubernetesFolder, s.readRoles)
+	log.Printf("INFO listening on %s, vault %s, mount %s, read roles %q", s.listen, s.baoAddr, s.mount, s.readRoles)
 	return serve(ctx, srv)
 }
 
@@ -132,7 +135,6 @@ func main() {
 	flag.StringVar(&s.baoAddr, "bao-addr", "", "OpenBao address: https://..., or http://127.0.0.1:8200 on the loopback (required)")
 	flag.StringVar(&s.baoTokenFile, "bao-token-file", "", "private file (chmod 600) that holds the OpenBao token (required)")
 	flag.StringVar(&s.mount, "mount", "kv", "KV v2 mount name of OpenBao")
-	flag.StringVar(&s.kubernetesFolder, "kubernetes-folder", "k8s", "folder of the Kubernetes secrets, one path segment")
 	flag.StringVar(&s.readRoles, "read-roles", "owner", "comma-separated UniFi OS roles allowed to use the service, for reads and changes")
 	flag.Parse()
 

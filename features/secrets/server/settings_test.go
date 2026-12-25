@@ -10,12 +10,11 @@ import (
 // validSettings returns settings that pass validation; each test changes one field.
 func validSettings() settings {
 	return settings{
-		listen:           "127.0.0.1:16092",
-		baoAddr:          "http://127.0.0.1:8200",
-		baoTokenFile:     "/persistent/token",
-		mount:            "kv",
-		kubernetesFolder: "k8s",
-		readRoles:        "owner",
+		listen:       "127.0.0.1:16092",
+		baoAddr:      "http://127.0.0.1:8200",
+		baoTokenFile: "/persistent/token",
+		mount:        "kv",
+		readRoles:    "owner",
 	}
 }
 
@@ -43,8 +42,6 @@ func TestValidate(t *testing.T) {
 		{"token file missing", func(s *settings) { s.baoTokenFile = "" }, false},
 		{"mount bad", func(s *settings) { s.mount = "bad mount" }, false},
 		{"mount empty", func(s *settings) { s.mount = "" }, false},
-		{"folder traversal", func(s *settings) { s.kubernetesFolder = "../x" }, false},
-		{"folder nested", func(s *settings) { s.kubernetesFolder = "a/b" }, true},
 		{"roles empty", func(s *settings) { s.readRoles = "" }, false},
 		{"roles empty entry", func(s *settings) { s.readRoles = "owner,,admin" }, false},
 		{"roles two", func(s *settings) { s.readRoles = "owner,admin" }, true},

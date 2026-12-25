@@ -33,6 +33,7 @@ type fakeBao struct {
 	secrets map[string]*fakeSecret
 	sealed  bool
 	refuse  bool
+	lists   int
 	server  *httptest.Server
 }
 
@@ -46,20 +47,28 @@ func newFakeBao(t *testing.T) *fakeBao {
 }
 
 // put stores a secret with one version per map; it is setup, before any call.
-func (f *fakeBao) put(path string, versions ...map[string]any) {
+func (f *fakeBao) put(name string, versions ...map[string]any) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.secrets[path] = &fakeSecret{versions: versions}
+	f.secrets[name] = &fakeSecret{versions: versions}
 }
 
-// versionCount returns how many versions the secret at path has.
-func (f *fakeBao) versionCount(path string) int {
+// versionCount returns how many versions the secret called name has.
+func (f *fakeBao) versionCount(name string) int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if s := f.secrets[path]; s != nil {
+	if s := f.secrets[name]; s != nil {
 		return len(s.versions)
 	}
 	return 0
+}
+
+// latest returns the data of the newest version of the secret called name, for assertions.
+func (f *fakeBao) latest(name string) map[string]any {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	versions := f.secrets[name].versions
+	return versions[len(versions)-1]
 }
 
 // ServeHTTP answers the routes the service uses; a wrong token is refused.
@@ -88,39 +97,39 @@ func (f *fakeBao) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// metadataRoute answers LIST, GET and DELETE on the metadata of a path.
-func (f *fakeBao) metadataRoute(w http.ResponseWriter, r *http.Request, path string) {
-	secret := f.secrets[path]
+// metadataRoute answers LIST, GET and DELETE on the metadata of a name.
+func (f *fakeBao) metadataRoute(w http.ResponseWriter, r *http.Request, name string) {
+	secret := f.secrets[name]
 	switch {
 	case r.Method == "LIST":
-		f.list(w, path)
+		f.list(w, name)
 	case r.Method == http.MethodGet && secret == nil:
 		writeRaw(w, http.StatusNotFound)
 	case r.Method == http.MethodGet:
 		writeJSONRaw(w, metadataOf(secret))
 	case r.Method == http.MethodDelete:
-		delete(f.secrets, path)
+		delete(f.secrets, name)
 		w.WriteHeader(http.StatusNoContent)
 	default:
 		w.WriteHeader(http.StatusMethodNotAllowed)
 	}
 }
 
-// dataRoute answers GET (latest version) and POST (new version) on the data of a path.
-func (f *fakeBao) dataRoute(w http.ResponseWriter, r *http.Request, path string) {
+// dataRoute answers GET (latest version) and POST (new version) on the data of a name.
+func (f *fakeBao) dataRoute(w http.ResponseWriter, r *http.Request, name string) {
 	switch r.Method {
 	case http.MethodGet:
-		f.readLatest(w, path)
+		f.readLatest(w, name)
 	case http.MethodPost:
-		f.writeVersion(w, r, path)
+		f.writeVersion(w, r, name)
 	default:
 		w.WriteHeader(http.StatusMethodNotAllowed)
 	}
 }
 
 // readLatest answers the data of the newest version of a secret.
-func (f *fakeBao) readLatest(w http.ResponseWriter, path string) {
-	secret := f.secrets[path]
+func (f *fakeBao) readLatest(w http.ResponseWriter, name string) {
+	secret := f.secrets[name]
 	if secret == nil || len(secret.versions) == 0 {
 		writeRaw(w, http.StatusNotFound)
 		return
@@ -128,34 +137,49 @@ func (f *fakeBao) readLatest(w http.ResponseWriter, path string) {
 	writeJSONRaw(w, map[string]any{"data": map[string]any{"data": secret.versions[len(secret.versions)-1]}})
 }
 
-// writeVersion appends the data of the body as a new version of a secret.
-func (f *fakeBao) writeVersion(w http.ResponseWriter, r *http.Request, path string) {
+// writeVersion appends the data of the body as a new version of a secret. A check-and-set
+// (options.cas) must equal the number of versions, as OpenBao requires; otherwise it is a 400.
+func (f *fakeBao) writeVersion(w http.ResponseWriter, r *http.Request, name string) {
 	var in struct {
-		Data map[string]any `json:"data"`
+		Data    map[string]any `json:"data"`
+		Options struct {
+			CAS *int `json:"cas"`
+		} `json:"options"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
 		writeRaw(w, http.StatusBadRequest)
 		return
 	}
-	if f.secrets[path] == nil {
-		f.secrets[path] = &fakeSecret{}
+	count := 0
+	if f.secrets[name] != nil {
+		count = len(f.secrets[name].versions)
 	}
-	f.secrets[path].versions = append(f.secrets[path].versions, in.Data)
-	writeJSONRaw(w, map[string]any{"data": map[string]any{"version": len(f.secrets[path].versions)}})
+	if in.Options.CAS != nil && *in.Options.CAS != count {
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte(`{"errors":["check-and-set parameter did not match the current version"]}`))
+		return
+	}
+	if f.secrets[name] == nil {
+		f.secrets[name] = &fakeSecret{}
+	}
+	f.secrets[name].versions = append(f.secrets[name].versions, in.Data)
+	writeJSONRaw(w, map[string]any{"data": map[string]any{"version": len(f.secrets[name].versions)}})
 }
 
-// list answers the keys directly under folder: folders end with "/". A folder with no secret is a 404.
-func (f *fakeBao) list(w http.ResponseWriter, folder string) {
+// list answers the keys directly under prefix: a stored name with more "/" after the prefix is a folder
+// entry ("x/"). A prefix with nothing under it is a 404, as OpenBao answers an empty LIST.
+func (f *fakeBao) list(w http.ResponseWriter, prefix string) {
+	f.lists++
 	seen := map[string]bool{}
-	for path := range f.secrets {
-		rest, ok := strings.CutPrefix(path, folder)
-		if !ok {
+	for name := range f.secrets {
+		rest, ok := strings.CutPrefix(name, prefix)
+		if !ok || rest == "" {
 			continue
 		}
-		if name, _, nested := strings.Cut(rest, "/"); nested {
-			seen[name+"/"] = true
+		if before, _, nested := strings.Cut(rest, "/"); nested {
+			seen[before+"/"] = true
 		} else {
-			seen[name] = true
+			seen[rest] = true
 		}
 	}
 	if len(seen) == 0 {
@@ -205,7 +229,7 @@ func (c *fakeClock) Now() time.Time { return c.now }
 func newTestHandler(t *testing.T, f *fakeBao) (http.Handler, *fakeClock) {
 	t.Helper()
 	clock := &fakeClock{now: time.Date(2026, 12, 25, 10, 0, 0, 0, time.UTC)}
-	a := api{bao: newBaoClient(f.server.URL, "kv", testBaoToken), tickets: newTicketBook(clock.Now), folder: "k8s"}
+	a := api{bao: newBaoClient(f.server.URL, "kv", testBaoToken), tickets: newTicketBook(clock.Now)}
 	return newHandler(a, []string{"owner"}), clock
 }
 
@@ -238,12 +262,12 @@ func deliver(h http.Handler, req *http.Request) *httptest.ResponseRecorder {
 	return rec
 }
 
-// ticketFor asks the service for a ticket of action on path and returns its raw value.
-func ticketFor(t *testing.T, h http.Handler, action, path string) string {
+// ticketFor asks the service for a ticket of action on name and returns its raw value.
+func ticketFor(t *testing.T, h http.Handler, action, name string) string {
 	t.Helper()
-	rec := deliver(h, authedJSON(t, apiPrefix+"tickets", map[string]string{"action": action, "path": path}))
+	rec := deliver(h, authedJSON(t, apiPrefix+"tickets", map[string]string{"action": action, "name": name}))
 	if rec.Code != http.StatusOK {
-		t.Fatalf("ticket %s %s: status %d: %s", action, path, rec.Code, rec.Body)
+		t.Fatalf("ticket %s %s: status %d: %s", action, name, rec.Code, rec.Body)
 	}
 	var out ticketResponse
 	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
@@ -258,14 +282,10 @@ func frameGet(h http.Handler, ticket, theme string) *httptest.ResponseRecorder {
 	return deliver(h, authed(http.MethodGet, apiPrefix+"frame?"+q.Encode(), ""))
 }
 
-// framePost sends an edit form: ticket, theme and the key and value pairs in order.
-func framePost(h http.Handler, ticket, theme string, pairs ...string) *httptest.ResponseRecorder {
-	form := url.Values{"ticket": {ticket}, "theme": {theme}}
-	for i := 0; i+1 < len(pairs); i += 2 {
-		form.Add("key", pairs[i])
-		form.Add("value", pairs[i+1])
-	}
-	req := authed(http.MethodPost, apiPrefix+"frame", form.Encode())
+// saveForm posts an edit form to frame/save with no session header, as the sandboxed form does.
+func saveForm(h http.Handler, ticket, theme, value string) *httptest.ResponseRecorder {
+	form := url.Values{"ticket": {ticket}, "theme": {theme}, "value": {value}}
+	req := httptest.NewRequest(http.MethodPost, apiPrefix+"frame/save", strings.NewReader(form.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	return deliver(h, req)
 }

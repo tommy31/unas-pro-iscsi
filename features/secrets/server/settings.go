@@ -10,12 +10,11 @@ import (
 
 // settings are the command-line options of the service.
 type settings struct {
-	listen           string
-	baoAddr          string
-	baoTokenFile     string
-	mount            string
-	kubernetesFolder string
-	readRoles        string
+	listen       string
+	baoAddr      string
+	baoTokenFile string
+	mount        string
+	readRoles    string
 }
 
 // validate rejects the settings the service cannot run with.
@@ -31,9 +30,6 @@ func (s settings) validate() error {
 	}
 	if !mountPattern.MatchString(s.mount) {
 		return fmt.Errorf("-mount %.64q: 1 to 63 letters, digits, '_' or '-', starting with a letter or digit", s.mount)
-	}
-	if err := validPath(s.kubernetesFolder); err != nil {
-		return fmt.Errorf("-kubernetes-folder: %w", err)
 	}
 	_, err := roleList(s.readRoles)
 	return err

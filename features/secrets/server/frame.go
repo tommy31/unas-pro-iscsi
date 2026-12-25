@@ -11,7 +11,7 @@ import (
 )
 
 const (
-	maxFormBody    = 256 << 10
+	maxSaveBody    = 128 << 10
 	frameCSP       = "sandbox allow-scripts allow-forms; default-src 'none'; script-src 'nonce-%s'; style-src 'nonce-%s'; form-action 'self'; frame-ancestors 'self'; base-uri 'none'"
 	expiredMessage = "This view has expired."
 )
@@ -19,35 +19,28 @@ const (
 // frameTemplates holds the pages of the frames; every value goes through html/template.
 var frameTemplates = template.Must(template.New("frame").Parse(framePages))
 
-// frameBase is what every frame page needs: the nonce of its script and style, and its theme.
+// frameBase is what every frame page needs: the nonce of its script and style, its theme and its page class.
 type frameBase struct {
 	Nonce string
 	Theme string
+	Class string
 }
 
-// pair is one key and its value as a frame shows them.
-type pair struct {
-	Key   string
+// viewPage is the view frame: the value of a secret, hidden until Reveal.
+type viewPage struct {
+	frameBase
+	Name  string
 	Value string
 }
 
-// viewPage is the view frame: one row per key, the value kept in hidden text until Reveal.
-type viewPage struct {
-	frameBase
-	Path string
-	Rows []pair
-}
-
-// editPage is the edit frame: the rows of the form and the ticket of its POST.
+// editPage is the value field of a compose or an edit: no button, no ticket, the typed value and an error if any.
 type editPage struct {
 	frameBase
-	Path   string
-	Ticket string
-	Error  string
-	Rows   []pair
+	Error string
+	Value string
 }
 
-// messagePage is a short frame page: an expired view or a refusal.
+// messagePage is a short frame page: an expired view, a refusal or a failure.
 type messagePage struct {
 	frameBase
 	Message string
@@ -58,7 +51,8 @@ type savedPage struct {
 	frameBase
 }
 
-// frameGet answers the view or the edit frame of the ticket in the query. The ticket is spent.
+// frameGet answers the frame of the ticket in the query: the view, or the value field of a compose or an edit.
+// The ticket is spent. A save ticket is not a frame ticket and is refused like any unknown one.
 func (a api) frameGet(w http.ResponseWriter, req *http.Request) {
 	theme, err := themeOf(req.URL.Query().Get("theme"))
 	if err != nil {
@@ -70,16 +64,26 @@ func (a api) frameGet(w http.ResponseWriter, req *http.Request) {
 		messageFrame(w, http.StatusForbidden, theme, expiredMessage)
 		return
 	}
-	if t.action == "view" {
+	switch t.action {
+	case "view":
 		a.viewFrame(w, req, t, theme)
-		return
+	case "compose":
+		fieldFrame(w, theme, "", "")
+	case "edit":
+		a.editFrame(w, req, t, theme)
+	default:
+		messageFrame(w, http.StatusForbidden, theme, expiredMessage)
 	}
-	a.editFrame(w, req, t, theme)
 }
 
-// viewFrame answers the view of a secret: its keys, and its values hidden until Reveal.
+// viewFrame answers the view of a secret: its value, hidden until Reveal.
 func (a api) viewFrame(w http.ResponseWriter, req *http.Request, t ticket, theme string) {
-	data, err := a.bao.Read(req.Context(), t.path)
+	data, err := a.bao.Read(req.Context(), t.name)
+	if err != nil {
+		frameError(w, req, theme, err)
+		return
+	}
+	value, err := valueOf(data)
 	if err != nil {
 		frameError(w, req, theme, err)
 		return
@@ -89,59 +93,56 @@ func (a api) viewFrame(w http.ResponseWriter, req *http.Request, t ticket, theme
 		frameFailure(w, err)
 		return
 	}
-	log.Printf("INFO viewed path=%q user=%.64q", t.path, t.user)
-	writeFrame(w, http.StatusOK, "view", viewPage{frameBase: base, Path: t.path, Rows: pairsOf(data)})
+	log.Printf("INFO viewed name=%q user=%.64q", t.name, t.user)
+	writeFrame(w, http.StatusOK, "view", viewPage{frameBase: base, Name: t.name, Value: value})
 }
 
-// editFrame answers the edit form of a secret with a new ticket for its POST.
+// editFrame answers the value field of an existing secret, holding its current value.
 func (a api) editFrame(w http.ResponseWriter, req *http.Request, t ticket, theme string) {
-	rows, err := a.currentRows(req, t.path)
+	data, err := a.bao.Read(req.Context(), t.name)
 	if err != nil {
 		frameError(w, req, theme, err)
 		return
 	}
-	a.editForm(w, req, editDraft{user: t.user, path: t.path, theme: theme, rows: rows})
-}
-
-// editDraft is what the edit form shows: who asks, the secret, the theme, the rows and a message.
-type editDraft struct {
-	user, path, theme string
-	rows              []pair
-	msg               string
-}
-
-// currentRows returns the pairs of a secret; a secret that does not exist yet gives one empty row.
-func (a api) currentRows(req *http.Request, path string) ([]pair, error) {
-	data, err := a.bao.Read(req.Context(), path)
-	if errors.Is(err, errNotFound) {
-		return []pair{{}}, nil
-	}
+	value, err := valueOf(data)
 	if err != nil {
-		return nil, err
-	}
-	return pairsOf(data), nil
-}
-
-// editForm answers the edit form with a new ticket for its POST, and the message of a failed save if any.
-func (a api) editForm(w http.ResponseWriter, req *http.Request, d editDraft) {
-	ticketText, _, err := a.tickets.issue(d.user, "edit", d.path)
-	if err != nil {
-		frameError(w, req, d.theme, err)
+		frameError(w, req, theme, err)
 		return
 	}
-	base, err := newFrameBase(w, d.theme)
+	fieldFrame(w, theme, value, "")
+}
+
+// fieldFrame answers the value field: a label, a textarea and the error of a refused save, if any.
+func fieldFrame(w http.ResponseWriter, theme, value, msg string) {
+	base, err := newFrameBase(w, theme)
 	if err != nil {
 		frameFailure(w, err)
 		return
 	}
-	writeFrame(w, http.StatusOK, "edit", editPage{frameBase: base, Path: d.path, Ticket: ticketText, Error: d.msg, Rows: d.rows})
+	base.Class = "field"
+	writeFrame(w, http.StatusOK, "edit", editPage{frameBase: base, Error: msg, Value: value})
 }
 
-// framePost saves the edit form of its ticket: the pairs become the new version of the secret.
-func (a api) framePost(w http.ResponseWriter, req *http.Request) {
-	req.Body = http.MaxBytesReader(w, req.Body, maxFormBody)
+// frameSave writes the value of the field to the name of a save ticket. It is not behind the UniFi OS
+// session: the one-use save ticket is the only proof, and X-UserId and X-UserRole are ignored.
+func (a api) frameSave(w http.ResponseWriter, req *http.Request) {
+	if req.Method != http.MethodPost {
+		w.Header().Set("Allow", http.MethodPost)
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	req.Body = http.MaxBytesReader(w, req.Body, maxSaveBody)
 	if err := req.ParseForm(); err != nil {
-		messageFrame(w, http.StatusRequestEntityTooLarge, "light", "the form is larger than 256 KiB or not valid")
+		messageFrame(w, http.StatusRequestEntityTooLarge, "light", "the form is larger than 128 KiB or not valid")
+		return
+	}
+	t, err := a.tickets.spendForSave(req.PostForm.Get("ticket"))
+	if errors.Is(err, errRefusalLimit) {
+		frameError(w, req, "light", err)
+		return
+	}
+	if err != nil {
+		messageFrame(w, http.StatusForbidden, "light", expiredMessage)
 		return
 	}
 	theme, err := themeOf(req.PostForm.Get("theme"))
@@ -149,28 +150,28 @@ func (a api) framePost(w http.ResponseWriter, req *http.Request) {
 		frameError(w, req, "light", err)
 		return
 	}
-	t, err := a.tickets.redeem(req.PostForm.Get("ticket"), req.Header.Get("X-UserId"), "edit")
-	if err != nil {
-		messageFrame(w, http.StatusForbidden, theme, expiredMessage)
-		return
-	}
-	a.saveForm(w, req, t, theme)
+	a.saveValue(w, req, t, theme)
 }
 
-// saveForm writes the pairs of the form to the path of the ticket. A refused or failed save redraws the form.
-func (a api) saveForm(w http.ResponseWriter, req *http.Request, t ticket, theme string) {
-	keys, values := req.PostForm["key"], req.PostForm["value"]
-	data, err := formPairs(keys, values)
+// saveValue stores the typed value as {"value": v}, creating only when the ticket says so. A refused
+// or failed save redraws the field with the typed value and the message; the page asks a new ticket.
+func (a api) saveValue(w http.ResponseWriter, req *http.Request, t ticket, theme string) {
+	values := req.PostForm["value"]
+	typed := ""
+	if len(values) > 0 {
+		typed = values[0]
+	}
+	err := checkOneValue(values)
 	if err == nil {
-		err = a.bao.Write(req.Context(), t.path, data)
+		err = a.bao.Write(req.Context(), t.name, map[string]string{"value": typed}, t.mustBeNew)
 	}
 	if err != nil {
 		status, code, msg := classify(err)
 		logFailure(req, status, code, err)
-		a.editForm(w, req, editDraft{user: t.user, path: t.path, theme: theme, rows: rowsOf(keys, values), msg: msg})
+		fieldFrame(w, theme, typed, msg)
 		return
 	}
-	log.Printf("INFO applied WRITE path=%q keys=%d user=%.64q", t.path, len(data), t.user)
+	log.Printf("INFO applied WRITE name=%q keys=1 mustBeNew=%t user=%.64q", t.name, t.mustBeNew, t.user)
 	base, err := newFrameBase(w, theme)
 	if err != nil {
 		frameFailure(w, err)
@@ -179,31 +180,20 @@ func (a api) saveForm(w http.ResponseWriter, req *http.Request, t ticket, theme 
 	writeFrame(w, http.StatusOK, "saved", savedPage{frameBase: base})
 }
 
+// checkOneValue accepts exactly one value field, of 1 to maxValueBytes bytes.
+func checkOneValue(values []string) error {
+	if len(values) != 1 {
+		return invalid("the form must hold exactly one value")
+	}
+	return checkValue(values[0])
+}
+
 // themeOf accepts the two themes of the frames and nothing else.
 func themeOf(raw string) (string, error) {
 	if raw == "light" || raw == "dark" {
 		return raw, nil
 	}
 	return "", invalid("theme must be light or dark")
-}
-
-// pairsOf returns the pairs of a secret sorted by key.
-func pairsOf(data map[string]string) []pair {
-	rows := make([]pair, 0, len(data))
-	for _, key := range sortedKeys(data) {
-		rows = append(rows, pair{Key: key, Value: data[key]})
-	}
-	return rows
-}
-
-// rowsOf pairs the submitted keys and values by position, so a redrawn form keeps what the person typed.
-func rowsOf(keys, values []string) []pair {
-	n := min(len(keys), len(values))
-	rows := make([]pair, 0, n)
-	for i := range n {
-		rows = append(rows, pair{Key: keys[i], Value: values[i]})
-	}
-	return rows
 }
 
 // newFrameBase sets the headers of a frame answer and returns its page base with a fresh nonce.
@@ -230,7 +220,7 @@ func writeFrame(w http.ResponseWriter, status int, name string, data any) {
 	}
 }
 
-// messageFrame answers a short page with its status: an expired view or a refusal.
+// messageFrame answers a short page with its status: an expired view, a refusal or a failure.
 func messageFrame(w http.ResponseWriter, status int, theme, msg string) {
 	base, err := newFrameBase(w, theme)
 	if err != nil {
