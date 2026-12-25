@@ -1,0 +1,10 @@
+{{ include "unas-csi.driverName" . }} is installed in namespace {{ .Release.Namespace }}.
+
+Controller:  kubectl -n {{ .Release.Namespace }} get deploy {{ include "unas-csi.fullname" . }}-controller
+Node plugin: kubectl -n {{ .Release.Namespace }} get ds {{ include "unas-csi.fullname" . }}-node
+Nodes known to the driver, with the IQN it allows on the NAS:
+  kubectl get csinode -o custom-columns='NODE:.metadata.name,IQN:.spec.drivers[?(@.name=="{{ include "unas-csi.driverName" . }}")].nodeID'
+{{- if .Values.storageClass.create }}
+
+Claim a volume with storageClassName: {{ .Values.storageClass.name }} (reclaim policy {{ .Values.storageClass.reclaimPolicy }}).
+{{- end }}

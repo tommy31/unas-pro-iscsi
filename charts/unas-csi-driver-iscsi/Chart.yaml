@@ -1,0 +1,19 @@
+apiVersion: v2
+name: unas-csi-driver-iscsi
+description: CSI driver that provisions and mounts iSCSI volumes of a UNAS Pro served by unas-iscsid
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
+
+keywords:
+  - csi
+  - iscsi
+  - storage
+  - unas
+
+home: https://github.com/tommy31/unas-pro-iscsi
+sources:
+  - https://github.com/tommy31/unas-pro-iscsi
+
+maintainers:
+  - name: homelab
