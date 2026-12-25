@@ -7,7 +7,8 @@ Status: prototype.
 ## What it does
 
 - Runs [OpenBao](https://openbao.org) 2.7.4 on the NAS, as a user of its own. The binary is downloaded from the release page of OpenBao and checked against a SHA-256 written in the install script.
-- Keeps the data of the vault in `/persistent/unas-secrets/vault/`. The vault opens by itself at each start, with a key file kept next to its data.
+- Keeps the data of the vault in a btrfs subvolume of the storage pool, `@secrets`, next to the one Drive uses: the RAID of the pool protects them.
+- Keeps the key that opens the vault on the persistent partition of the NAS, outside the pool. The vault opens by itself at each start, and the disks of the pool alone give no secret.
 - Adds a "Secrets" page to Drive, at `/drive/secrets`: one flat list of secrets, each one a name and a value, with its versions. The page talks to `unas-secretsd`, a service on the loopback: the browser never holds a token of the vault.
 - On request, serves the vault over HTTPS on the network, for clients such as the External Secrets Operator of a Kubernetes cluster.
 
@@ -27,23 +28,24 @@ mkdir -p out/ui && docker run --rm -v "$PWD/features/secrets/server:/src:ro" -v 
 ./deploy.sh "$NAS"
 ```
 
-**3. NAS: install and start.** The script checks its preconditions, downloads OpenBao (about 70 MB, from `github.com`), creates the users `unas-bao` and `unas-secrets`, the key of the vault, the vault and the token of the Secrets API, then starts `unas-bao.service` and `unas-secretsd.service`.
+**3. NAS: install and start.** The script checks its preconditions, downloads OpenBao (about 70 MB, from `github.com`), creates the users `unas-bao` and `unas-secrets`, the subvolume `@secrets`, the key of the vault, the vault and the token of the Secrets API, then starts `unas-bao.service` and `unas-secretsd.service`.
 
 ```bash
 ssh "$NAS" 'bash /persistent/unas-iscsi/secrets-install.sh'
 ```
 
-**4. Workstation: take `init.json` off the NAS.** It holds the recovery key and the root token of the vault. Keep it in a password manager, then remove it from the NAS. The install script needs it again only when the token of the Secrets API is lost.
+**4. Workstation: copy the key of the vault, and take `init.json` off the NAS.** Without `unseal.key` the data of the vault cannot be opened: it exists nowhere else. `init.json` holds the recovery key and the root token of the vault; the install script needs it again only when the token of the Secrets API is lost. Keep both in a password manager.
 
 ```bash
+ssh "$NAS" 'base64 -w0 /persistent/unas-secrets/vault/unseal.key' > unas-secrets-unseal.key.b64
 ssh "$NAS" 'cat /persistent/unas-secrets/init.json' > unas-secrets-init.json
 ssh "$NAS" 'rm /persistent/unas-secrets/init.json'
 ```
 
-**5. Check.** Expected: twice `active`, then `secrets active`.
+**5. Check.** Expected: three times `active`, then `secrets active`.
 
 ```bash
-ssh "$NAS" 'systemctl is-active unas-bao unas-secretsd; grep "^secrets" /run/unas-iscsi-nginx.state'
+ssh "$NAS" 'systemctl is-active mnt-secrets.mount unas-bao unas-secretsd; grep "^secrets" /run/unas-iscsi-nginx.state'
 ```
 
 Reload Drive in the browser: the Secrets page lists the secrets and shows the state of the vault.
@@ -143,20 +145,22 @@ kubectl -n external-secrets get secretstore,externalsecret
 
 | To | Do |
 |---|---|
-| back up | on the NAS, with the root token as above: `bao operator raft snapshot save /persistent/unas-secrets/backup.snap`. Keep the snapshot off the NAS, with a copy of `/persistent/unas-secrets/vault/unseal.key`: the snapshot cannot be opened without that key |
+| back up | on the NAS, with the root token as above: `bao operator raft snapshot save /persistent/unas-secrets/backup.snap`. Keep the snapshot off the NAS, with the copy of `unseal.key`: the snapshot cannot be opened without that key |
+| bring the key back after the loss of the persistent partition | decode the copy to `/persistent/unas-secrets/vault/unseal.key` (owner `unas-bao`, mode 600), put `init.json` back in `/persistent/unas-secrets/`, then run `secrets-install.sh`: it finds the vault of the pool and creates a new token for the Secrets API. Without the key the script stops and creates nothing |
 | replace the token of the Secrets API | put `init.json` back in `/persistent/unas-secrets/`, remove `secretsd-token` there, run `secrets-install.sh` again, then take `init.json` away again. The old token stays valid until it is revoked with `bao token revoke` |
 | change the names, or renew the certificate after ten years | remove `tls.crt` and `tls.key` from `/persistent/unas-secrets/vault/`, run `secrets-install.sh` again, give the new certificate to every client |
 | update OpenBao | change `BAO_VERSION` and `BAO_SHA256` in `features/secrets/nas/secrets-install.sh` to those of the new release (`checksums.txt` of its release page), then run `deploy.sh` and `secrets-install.sh` again |
 | recover after a firmware update | run `secrets-install.sh` again: it creates the users and the units again and keeps the vault. Experimental |
+| know why the vault does not start | `systemctl status mnt-secrets.mount unas-bao`. The vault needs the Drive volume mounted: it does not start while the pool is absent |
 | stop the vault and keep everything | `systemctl disable --now unas-secretsd.service unas-bao.service` |
-| uninstall and keep the secrets | `ssh "$NAS" 'bash /persistent/unas-iscsi/secrets-uninstall.sh --keep-data'`: removes the units, the binaries and the nginx rule. A later `secrets-install.sh` finds every secret again |
-| uninstall and delete the secrets | `ssh "$NAS" 'bash /persistent/unas-iscsi/secrets-uninstall.sh --delete-data'`: also removes the data of the vault, its key, its tokens and the two users. It cannot be undone |
+| uninstall and keep the secrets | `ssh "$NAS" 'bash /persistent/unas-iscsi/secrets-uninstall.sh --keep-data'`: removes the units, the binaries and the nginx rule. The subvolume and the key stay: a later `secrets-install.sh` finds every secret again |
+| uninstall and delete the secrets | `ssh "$NAS" 'bash /persistent/unas-iscsi/secrets-uninstall.sh --delete-data'`: also deletes the subvolume `@secrets`, the key of the vault, its tokens and the two users. It cannot be undone |
 
 ## Warnings and recommendations
 
 Security:
 
-- The key that opens the vault is a file on the same partition as its data: the vault opens without anyone after a reboot, and whoever copies `/persistent/unas-secrets/vault/` reads every secret. The vault protects the secrets from the other users of the NAS and of the network, not from `root` on the NAS nor from the theft of its system disk.
+- The key that opens the vault is a file of the NAS: the vault opens without anyone after a reboot. The data are on the disks of the pool and the key on the boot device: a disk taken out of the NAS gives no secret, the whole NAS does. The vault does not protect the secrets from `root` on the NAS.
 - `init.json` holds the root token: do not leave it on the NAS.
 - The token of the Secrets API reads, writes and deletes every secret of the mount `kv`. It is valid ten years and is not renewed.
 - Every client the vault trusts with a policy on `kv/*` reads every secret: give Kubernetes a folder of its own, as above.
@@ -166,7 +170,9 @@ Security:
 
 Data:
 
-- `/persistent` is a 2 GB partition of the boot device of the NAS, outside the storage pool: the RAID of the pool does not protect it. Back up the vault.
+- The key of the vault is on `/persistent`, a partition of the boot device of the NAS that the RAID of the pool does not protect. If that device fails, only your copy of `unseal.key` opens the data.
+- The RAID is not a backup: take snapshots of the vault, as above.
+- Pool operations in Drive (eject, RAID change) while the vault runs are not supported.
 - A deleted secret cannot be brought back from the page.
 
 Limits:
@@ -184,10 +190,11 @@ On the NAS:
 |---|---|
 | `/persistent/unas-secrets/bin/` | `bao` and `unas-secretsd` |
 | `/persistent/unas-secrets/bao.hcl` | configuration of the vault, written by `secrets-install.sh` |
-| `/persistent/unas-secrets/vault/` | reserved to `unas-bao`: the data (`data/`), the key that opens them (`unseal.key`), the certificate and its key |
+| storage pool | the subvolume `@secrets`, mounted on `/mnt/secrets`; the data of the vault are in `data/`, reserved to `unas-bao` |
+| `/persistent/unas-secrets/vault/` | reserved to `unas-bao`: the key that opens the data (`unseal.key`), the certificate and its key |
 | `/persistent/unas-secrets/init.json` | recovery key and root token, until moved away |
 | `/persistent/unas-secrets/secretsd-token` | token of the Secrets API, reserved to `unas-secrets` |
-| `/etc/systemd/system/` | `unas-bao.service`, `unas-secretsd.service` |
+| `/etc/systemd/system/` | `mnt-secrets.mount`, `unas-bao.service`, `unas-secretsd.service` |
 | `/data/unifi-core/config/http/` | `shared-runnable-secrets-api.conf`, put back by `unas-iscsi-nginx.service` at each start of nginx |
 | network | `127.0.0.1:8200` and `127.0.0.1:8201` (vault), `127.0.0.1:16092` (Secrets API); with `SECRETS_HOSTS`, one HTTPS port on the first address |
 
