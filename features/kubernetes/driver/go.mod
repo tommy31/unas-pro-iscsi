@@ -1,4 +1,4 @@
-module github.com/tommy31/unas-pro-iscsi/csi
+module github.com/tommy31/unas-pro-kit/features/kubernetes/driver
 
 go 1.26.0
 
