@@ -379,13 +379,14 @@ wait_for() {
     done
 }
 
-# Wait until the vault is open. It opens by itself once initialized.
+# Wait until the vault is open and takes requests. It opens by itself once initialized, then needs a moment
+# to become the active node: its health address answers 200 only then.
 wait_until_open() {
     local tries=0
-    until "$BAO" status >/dev/null 2>&1; do
+    until curl -sf -o /dev/null --max-time 5 "$BAO_ADDR/v1/sys/health"; do
         tries=$((tries + 1))
         [ "$tries" -lt "$START_TIMEOUT" ] \
-            || fail "the vault stays sealed after $START_TIMEOUT s; read its log with: journalctl -u $VAULT_UNIT -n 30"
+            || fail "the vault is not open and active after $START_TIMEOUT s; read its log with: journalctl -u $VAULT_UNIT -n 30"
         sleep 1
     done
 }
