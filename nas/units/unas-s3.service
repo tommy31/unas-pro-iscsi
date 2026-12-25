@@ -1,12 +1,14 @@
 # Optional S3 server: serves one UniFi Drive shared drive over S3 and HTTPS with the rclone Ubiquiti ships.
-# Each top-level folder of the shared drive is a bucket, each object a plain file next to the ones of Drive and SMB.
+# The buckets are the folders of the folder @S3_FOLDER@, at the root of the shared drive: nothing else of the shared
+# drive is served. Each object is a plain file, that Drive and SMB show like the other files of the shared drive.
 # It mounts nothing, and never starts before Ubiquiti's storage daemon has mounted the Drive volume.
-# Template: s3-install.sh replaces @POOL_UUID@, @S3_SHARE@ and @S3_PORT@ with the values of settings.env.
+# Template: s3-install.sh replaces @POOL_UUID@, @S3_SHARE@ and @S3_PORT@ with the values of settings.env,
+# and @S3_FOLDER@ with the name of the folder of the buckets.
 [Unit]
 Description=UNAS S3 server on the Drive shared drive @S3_SHARE@
 After=usd.service unifi-drive.service network.target
 AssertPathIsMountPoint=/volume/@POOL_UUID@
-AssertPathIsDirectory=/volume/@POOL_UUID@/.srv/.unifi-drive/@S3_SHARE@/.data
+AssertPathIsDirectory=/volume/@POOL_UUID@/.srv/.unifi-drive/@S3_SHARE@/.data/@S3_FOLDER@
 
 [Service]
 Type=simple
@@ -25,7 +27,7 @@ ExecStartPre=/bin/sh -c 'test -n "$$RCLONE_AUTH_KEY"'
 # --etag-hash= : no ETag in listings. With the default one, the first listing reads every listed object entirely.
 # --no-checksum, --buffer-size 0: a download reads the file once, without a 16 MiB read-ahead per request.
 # --dir-cache-time 5s: a file written by Drive or over SMB becomes an object within five seconds.
-ExecStart=/usr/sbin/rclone serve s3 --config /notfound --addr :@S3_PORT@ --cert %d/tls.crt --key %d/tls.key --min-tls-version tls1.2 --vfs-cache-mode off --etag-hash= --no-checksum --buffer-size 0 --dir-cache-time 5s /volume/@POOL_UUID@/.srv/.unifi-drive/@S3_SHARE@/.data
+ExecStart=/usr/sbin/rclone serve s3 --config /notfound --addr :@S3_PORT@ --cert %d/tls.crt --key %d/tls.key --min-tls-version tls1.2 --vfs-cache-mode off --etag-hash= --no-checksum --buffer-size 0 --dir-cache-time 5s /volume/@POOL_UUID@/.srv/.unifi-drive/@S3_SHARE@/.data/@S3_FOLDER@
 Restart=on-failure
 RestartSec=5
 # rclone ends with status 143 when systemd stops it: a normal stop, not a failure.
@@ -37,7 +39,7 @@ SyslogIdentifier=unas-s3
 NoNewPrivileges=yes
 CapabilityBoundingSet=
 ProtectSystem=strict
-ReadWritePaths=/volume/@POOL_UUID@/.srv/.unifi-drive/@S3_SHARE@/.data
+ReadWritePaths=/volume/@POOL_UUID@/.srv/.unifi-drive/@S3_SHARE@/.data/@S3_FOLDER@
 ProtectHome=yes
 PrivateTmp=yes
 PrivateDevices=yes

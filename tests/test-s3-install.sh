@@ -39,6 +39,7 @@ new_case() {
     S3DIR=$BASE/s3
     UNITDIR=$ROOT/etc/systemd/system
     DATA=$ROOT/volume/$UUID/.srv/.unifi-drive/s3/.data
+    BUCKETS=$DATA/buckets
     CALLS=$ROOT/calls
     STATE=$ROOT/state
     BIN=$ROOT/bin
@@ -56,7 +57,9 @@ new_case() {
     fake ss "cat '$STATE/listeners'"
     fake mountpoint "[ -e '$STATE/mounted' ]"
     fake id "if [ \$# -eq 2 ]; then [ -e '$STATE/drive-user' ] && echo 988; else cat '$STATE/uid'; fi"
-    fake runuser "[ -e '$STATE/writable' ]"
+    # Runs the command as root when the Drive user may write: to the shared drive, and to the folder of the buckets.
+    fake runuser "[ -e '$STATE/writable' ] || exit 1" \
+        "case \"\$*\" in *'test -w '*/buckets) [ ! -e '$STATE/buckets-read-only' ] || exit 1 ;; esac" 'shift 3' '"$@"'
     fake sleep
     sed -e "s#/persistent/#$ROOT/persistent/#g" -e "s#/etc/#$ROOT/etc/#g" -e "s#=/volume/#=$ROOT/volume/#g" \
         -e "s#=/usr/sbin/rclone#=$BIN/rclone#" "$NAS/s3-install.sh" > "$ROOT/s3-install.sh"
@@ -92,7 +95,10 @@ before() {
 }
 
 # Tell whether nothing was created, installed nor started.
-nothing_changed() { [ -z "$(ls -A "$UNITDIR")" ] && [ ! -e "$S3DIR" ] && ! grep -qE '^systemctl (daemon-reload|enable|start|restart)' "$CALLS"; }
+nothing_changed() {
+    [ -z "$(ls -A "$UNITDIR")" ] && [ ! -e "$S3DIR" ] && ! grep -q ' mkdir ' "$CALLS" \
+        && ! grep -qE '^systemctl (daemon-reload|enable|start|restart)' "$CALLS"
+}
 
 # Tell whether the path has the given octal mode.
 has_mode() { [ "$(stat -c %a "$1" 2>/dev/null)" = "$2" ]; }
@@ -157,8 +163,12 @@ check "location of the key pairs printed" grep -q "$S3DIR/auth.env" "$ROOT/outpu
 check "unit installed, mode 644" has_mode "$UNITDIR/$UNIT" 644
 check "no template marker left in the unit" test "$(grep -c '@[A-Z0-9_]*@' "$UNITDIR/$UNIT")" = 0
 check "unit asserts the Drive volume of the settings" grep -qx "AssertPathIsMountPoint=/volume/$UUID" "$UNITDIR/$UNIT"
-check "unit asserts the shared drive of the settings" grep -qx "AssertPathIsDirectory=/volume/$UUID/.srv/.unifi-drive/s3/.data" "$UNITDIR/$UNIT"
-check "unit serves the shared drive on the port of the settings" grep -qE "^ExecStart=.* --addr :9000 .* /volume/$UUID/.srv/.unifi-drive/s3/.data\$" "$UNITDIR/$UNIT"
+check "folder of the buckets created at the root of the shared drive, as the Drive user" called "runuser -u unifi-drive -- mkdir -m 0770 $BUCKETS"
+check "folder of the buckets has the mode of a Drive folder" has_mode "$BUCKETS" 770
+check "folder created before the server starts" before "runuser -u unifi-drive -- mkdir -m 0770 $BUCKETS" "systemctl restart $UNIT"
+check "unit asserts the folder of the buckets, in the shared drive of the settings" grep -qx "AssertPathIsDirectory=/volume/$UUID/.srv/.unifi-drive/s3/.data/buckets" "$UNITDIR/$UNIT"
+check "server may write to the folder of the buckets only" grep -qx "ReadWritePaths=/volume/$UUID/.srv/.unifi-drive/s3/.data/buckets" "$UNITDIR/$UNIT"
+check "unit serves the folder of the buckets on the port of the settings" grep -qE "^ExecStart=.* --addr :9000 .* /volume/$UUID/.srv/.unifi-drive/s3/.data/buckets\$" "$UNITDIR/$UNIT"
 check "no key pair in the unit" test "$(grep -c -- '--auth-key' "$UNITDIR/$UNIT")" = 0
 check "systemd reloaded, then unit enabled, then restarted" before "systemctl daemon-reload" "systemctl enable $UNIT"
 check "unit restarted" before "systemctl enable $UNIT" "systemctl restart $UNIT"
@@ -170,8 +180,10 @@ cp -p "$S3DIR/auth.env" "$ROOT/auth.env.first"
 : > "$CALLS"
 echo 4242 > "$STATE/main-pid"
 echo 'LISTEN 0 4096 *:9000 *:* users:(("rclone",pid=4242,fd=7))' > "$STATE/listeners"
+mkdir "$BUCKETS/backups"
 run_install
 check "exit status 0" succeeded
+check "folder of the buckets kept with its bucket, not created again" test -d "$BUCKETS/backups" -a "$(grep -c ' mkdir ' "$CALLS")" = 0
 check "certificate kept" cmp -s "$S3DIR/tls.crt" "$ROOT/tls.crt.first"
 check "key pair kept" cmp -s "$S3DIR/auth.env" "$ROOT/auth.env.first"
 check "unit restarted" called "systemctl restart $UNIT"
@@ -306,7 +318,8 @@ run_install
 check "exit status 0" succeeded
 check "certificate made for the name" covers -checkhost nas
 check "unit listens on the port" grep -qE "^ExecStart=.* --addr :65535 " "$UNITDIR/$UNIT"
-check "unit serves the shared drive" grep -qx "AssertPathIsDirectory=/volume/$UUID/.srv/.unifi-drive/Backups-2026_s3.v1/.data" "$UNITDIR/$UNIT"
+check "unit serves the folder of the buckets of the shared drive" grep -qx "AssertPathIsDirectory=/volume/$UUID/.srv/.unifi-drive/Backups-2026_s3.v1/.data/buckets" "$UNITDIR/$UNIT"
+check "folder of the buckets created in that shared drive" test -d "$ROOT/volume/$UUID/.srv/.unifi-drive/Backups-2026_s3.v1/.data/buckets"
 
 echo "== rclone missing"
 new_case
@@ -363,6 +376,29 @@ new_case
 mv "$STATE/writable" "$STATE/read-only"
 run_install
 check "stops, names the user" failed_with "unifi-drive cannot write"
+check "nothing changed" nothing_changed
+
+echo "== a file named buckets at the root of the shared drive"
+new_case
+touch "$BUCKETS"
+run_install
+check "stops, names the folder" failed_with "exists and is not a folder"
+check "nothing changed" nothing_changed
+check "file left as it was" test -f "$BUCKETS" -a ! -s "$BUCKETS"
+
+echo "== a link named buckets at the root of the shared drive"
+new_case
+mkdir "$ROOT/elsewhere" && ln -s "$ROOT/elsewhere" "$BUCKETS"
+run_install
+check "stops, names the folder" failed_with "exists and is not a folder"
+check "nothing changed" nothing_changed
+check "nothing written behind the link" test -z "$(ls -A "$ROOT/elsewhere")"
+
+echo "== folder of the buckets not writable by Drive"
+new_case
+mkdir "$BUCKETS" && touch "$STATE/buckets-read-only"
+run_install
+check "stops, names the user and the folder" failed_with "unifi-drive cannot write to .*/buckets"
 check "nothing changed" nothing_changed
 
 echo "== not root"

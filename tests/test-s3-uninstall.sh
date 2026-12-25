@@ -38,7 +38,7 @@ new_case() {
     BASE=$ROOT/persistent/unas-iscsi
     S3DIR=$BASE/s3
     UNITDIR=$ROOT/etc/systemd/system
-    OBJECT=$ROOT/volume/$UUID/.srv/.unifi-drive/s3/.data/backups/object.bin
+    OBJECT=$ROOT/volume/$UUID/.srv/.unifi-drive/s3/.data/buckets/backups/object.bin
     CALLS=$ROOT/calls
     STATE=$ROOT/state
     BIN=$ROOT/bin
