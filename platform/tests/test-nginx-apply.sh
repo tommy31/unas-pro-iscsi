@@ -141,9 +141,9 @@ FAKE
 #!/bin/bash
 [ ! -e "$ROOT/systemctl-fails" ] || exit 1
 if [ -e "$ROOT/volume-api" ]; then
-    echo "{ path=/persistent/unas-iscsi/ui/unas-iscsid ; argv[]=/persistent/unas-iscsi/ui/unas-iscsid -listen 127.0.0.1:16090 -csi-listen 127.0.0.1:16091 ; }"
+    echo "{ path=/persistent/unas-kit/ui/unas-kitd ; argv[]=/persistent/unas-kit/ui/unas-kitd -listen 127.0.0.1:16090 -csi-listen 127.0.0.1:16091 ; }"
 else
-    echo "{ path=/persistent/unas-iscsi/ui/unas-iscsid ; argv[]=/persistent/unas-iscsi/ui/unas-iscsid -listen 127.0.0.1:16090 ; }"
+    echo "{ path=/persistent/unas-kit/ui/unas-kitd ; argv[]=/persistent/unas-kit/ui/unas-kitd -listen 127.0.0.1:16090 ; }"
 fi
 FAKE
     chmod 755 "$ROOT/bin/nginx" "$ROOT/bin/systemctl"
@@ -438,7 +438,7 @@ check "exit 1" [ $? -eq 1 ]
 # shellcheck disable=SC2086
 check "screens and extension stay" installed $SCREENS $EXTENSION
 check "Kubernetes rule not installed" absent "$KUBERNETES"
-check "state: kubernetes failed" state "kubernetes failed cannot read the command of unas-iscsid.service"
+check "state: kubernetes failed" state "kubernetes failed cannot read the command of unas-kitd.service"
 
 echo "== Drive rules missing"
 new_case

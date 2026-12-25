@@ -164,7 +164,7 @@ test("\"Connection Details\" opens a side panel that tells a client how to reach
   const text = drawnText(panel(renderer));
   assert.equal(tags(renderer, "dialog").length, 0);
   assert.match(text, /^Connection Details State Running Folder of the Buckets Documents\/buckets in Drive: each folder in it is a bucket Endpoint https:/);
-  assert.match(text, /Access Key ID \S+ Secret Access Key Kept on the NAS in \/persistent\/unas-iscsi\/s3\/auth\.env/);
+  assert.match(text, /Access Key ID \S+ Secret Access Key Kept on the NAS in \/persistent\/unas-kit\/s3\/auth\.env/);
   assert.match(text, /Download Certificate AWS CLI Example export AWS_ACCESS_KEY_ID='\S+' AWS_SECRET_ACCESS_KEY='<secret access key>'/);
   assert.deepEqual(panel(renderer).findAllByType("button").map((button) => button.props["aria-label"]),
     ["Close", "Copy Endpoint", "Copy Endpoint", "Copy Access Key ID", "Copy Example"]);

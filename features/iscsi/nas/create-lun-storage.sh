@@ -1,10 +1,10 @@
 #!/bin/bash
 # Create the btrfs subvolume that holds the LUN images, next to the one Drive uses, with copy-on-write off.
-# Usage: bash /persistent/unas-iscsi/create-lun-storage.sh
+# Usage: bash /persistent/unas-kit/create-lun-storage.sh
 # Run once, before install.sh. Safe to run again: an existing subvolume is only checked.
 set -euo pipefail
 
-BASE=/persistent/unas-iscsi
+BASE=/persistent/unas-kit
 SETTINGS=$BASE/settings.env
 SUBVOLUME=@iscsi
 

@@ -4,7 +4,7 @@ Description=Watch the manifest of UniFi Drive for an update
 [Path]
 # The manifest names the main script of Drive, which the extension rule of nginx is written for.
 PathChanged=/usr/share/unifi-drive/config/config.json
-Unit=unas-iscsi-drive-watch.service
+Unit=unas-kit-drive-watch.service
 
 [Install]
 WantedBy=multi-user.target

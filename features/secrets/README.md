@@ -31,7 +31,7 @@ mkdir -p out/ui && docker run --rm -v "$PWD/features/secrets/server:/src:ro" -v 
 **3. NAS: install and start.** The script checks its preconditions, downloads OpenBao (about 70 MB, from `github.com`), creates the users `unas-bao` and `unas-secrets`, the subvolume `@secrets`, the key of the vault, the vault and the token of the Secrets API, then starts `unas-bao.service` and `unas-secretsd.service`.
 
 ```bash
-ssh "$NAS" 'bash /persistent/unas-iscsi/secrets-install.sh'
+ssh "$NAS" 'bash /persistent/unas-kit/secrets-install.sh'
 ```
 
 **4. Workstation: copy the key of the vault, and take `init.json` off the NAS.** Without `unseal.key` the data of the vault cannot be opened: it exists nowhere else. `init.json` holds the recovery key and the root token of the vault; the install script needs it again only when the token of the Secrets API is lost. Keep both in a password manager.
@@ -45,7 +45,7 @@ ssh "$NAS" 'rm /persistent/unas-secrets/init.json'
 **5. Check.** Expected: three times `active`, then `secrets active`.
 
 ```bash
-ssh "$NAS" 'systemctl is-active mnt-secrets.mount unas-bao unas-secretsd; grep "^secrets" /run/unas-iscsi-nginx.state'
+ssh "$NAS" 'systemctl is-active mnt-secrets.mount unas-bao unas-secretsd; grep "^secrets" /run/unas-kit-nginx.state'
 ```
 
 Reload Drive in the browser: the Secrets page lists the secrets and shows the state of the vault.
@@ -153,8 +153,8 @@ kubectl -n external-secrets get secretstore,externalsecret
 | recover after a firmware update | run `secrets-install.sh` again: it creates the users and the units again and keeps the vault. Experimental |
 | know why the vault does not start | `systemctl status mnt-secrets.mount unas-bao`. The vault needs the Drive volume mounted: it does not start while the pool is absent |
 | stop the vault and keep everything | `systemctl disable --now unas-secretsd.service unas-bao.service` |
-| uninstall and keep the secrets | `ssh "$NAS" 'bash /persistent/unas-iscsi/secrets-uninstall.sh --keep-data'`: removes the units, the binaries and the nginx rule. The subvolume and the key stay: a later `secrets-install.sh` finds every secret again |
-| uninstall and delete the secrets | `ssh "$NAS" 'bash /persistent/unas-iscsi/secrets-uninstall.sh --delete-data'`: also deletes the subvolume `@secrets`, the key of the vault, its tokens and the two users. It cannot be undone |
+| uninstall and keep the secrets | `ssh "$NAS" 'bash /persistent/unas-kit/secrets-uninstall.sh --keep-data'`: removes the units, the binaries and the nginx rule. The subvolume and the key stay: a later `secrets-install.sh` finds every secret again |
+| uninstall and delete the secrets | `ssh "$NAS" 'bash /persistent/unas-kit/secrets-uninstall.sh --delete-data'`: also deletes the subvolume `@secrets`, the key of the vault, its tokens and the two users. It cannot be undone |
 
 ## Warnings and recommendations
 
@@ -195,7 +195,7 @@ On the NAS:
 | `/persistent/unas-secrets/init.json` | recovery key and root token, until moved away |
 | `/persistent/unas-secrets/secretsd-token` | token of the Secrets API, reserved to `unas-secrets` |
 | `/etc/systemd/system/` | `mnt-secrets.mount`, `unas-bao.service`, `unas-secretsd.service` |
-| `/data/unifi-core/config/http/` | `shared-runnable-secrets-api.conf`, put back by `unas-iscsi-nginx.service` at each start of nginx |
+| `/data/unifi-core/config/http/` | `shared-runnable-secrets-api.conf`, put back by `unas-kit-nginx.service` at each start of nginx |
 | network | `127.0.0.1:8200` and `127.0.0.1:8201` (vault), `127.0.0.1:16092` (Secrets API); with `SECRETS_HOSTS`, one HTTPS port on the first address |
 
 Settings, in `platform/nas/settings.env`:

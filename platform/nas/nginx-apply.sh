@@ -3,21 +3,21 @@
 # nginx.service empties that directory each time it starts, and unifi-core writes its own rules again.
 # The rules go in by group, each one checked by nginx on its own: a group that nginx refuses is taken
 # out alone and the others stay. The outcome of each group is written to STATE.
-# Run by unas-iscsi-nginx.service after every nginx start and after an update of Drive. Safe to run again.
+# Run by unas-kit-nginx.service after every nginx start and after an update of Drive. Safe to run again.
 set -euo pipefail
 
-BASE=/persistent/unas-iscsi
+BASE=/persistent/unas-kit
 SRC=$BASE/nginx
 # Where deploy.sh puts what ui/build.js made: the override script and its mark.
 UI=$BASE/ui
 DEST=/data/unifi-core/config/http
 REJECTED=$BASE/rejected
 # One line per group: its name, its state (active, off, refused, failed or skipped), then a detail.
-STATE=/run/unas-iscsi-nginx.state
+STATE=/run/unas-kit-nginx.state
 # Drive names its main script in its manifest: the extension rule is written for that name.
 MANIFEST=/usr/share/unifi-drive/config/config.json
 DRIVE_UI=/usr/share/unifi-drive/ui
-SERVICE=unas-iscsid.service
+SERVICE=unas-kitd.service
 SCREENS_RULES="shared-runnable-iscsi-flag.conf shared-runnable-iscsi-api.conf"
 EXTENSION_RULE=shared-runnable-kit-override.conf
 # The script ui/build.js made. Copied next to the rules: the nginx workers serve it, and they cannot read BASE.
@@ -43,10 +43,10 @@ chunk_list=""
 extension_problem=""
 
 # Print an informational line to the journal.
-log() { echo "unas-iscsi: $*"; }
+log() { echo "unas-kit: $*"; }
 
 # Print an error with its remediation and stop.
-fail() { echo "unas-iscsi: ERROR: $*" >&2; exit 1; }
+fail() { echo "unas-kit: ERROR: $*" >&2; exit 1; }
 
 # Tell whether unifi-core has finished writing: the Drive rules exist and the directory is quiet.
 drive_rules_ready() {
@@ -64,7 +64,7 @@ record() {
     case $state in
         refused|failed)
             problems=yes
-            echo "unas-iscsi: ERROR: $group rules $state${detail:+: $detail}" >&2
+            echo "unas-kit: ERROR: $group rules $state${detail:+: $detail}" >&2
             ;;
         *) log "$group rules $state${detail:+: $detail}" ;;
     esac
@@ -142,7 +142,7 @@ prepare_extension() {
     fi
 }
 
-# The iSCSI screens of Drive: the flag that shows them, and the route of their calls to unas-iscsid.
+# The iSCSI screens of Drive: the flag that shows them, and the route of their calls to unas-kitd.
 apply_screens() {
     local name
     for name in $SCREENS_RULES; do
@@ -158,7 +158,7 @@ apply_screens() {
 
 # The extension of the Drive interface: nginx appends the override script to the main script of Drive.
 apply_extension() {
-    # The override calls unas-iscsid through the route of the iSCSI screens.
+    # The override calls unas-kitd through the route of the iSCSI screens.
     if [ ! -e "$DEST/shared-runnable-iscsi-api.conf" ]; then
         record extension skipped "needs the screens rules"
         return 0
@@ -177,7 +177,7 @@ apply_extension() {
     fi
 }
 
-# The volume API for Kubernetes: published only while unas-iscsid is set to serve it.
+# The volume API for Kubernetes: published only while unas-kitd is set to serve it.
 apply_kubernetes() {
     local command
     if ! command=$(systemctl show "$SERVICE" --property ExecStart --value); then

@@ -7,7 +7,7 @@ set -uo pipefail
 
 SCRIPT=$(cd "$(dirname "$0")/../nas" && pwd)/create-lun-storage.sh
 UUID=11111111-2222-3333-4444-555555555555
-BASE=/persistent/unas-iscsi
+BASE=/persistent/unas-kit
 VOLUME=/volume/$UUID
 OTHER_UUID=99999999-2222-3333-4444-555555555555
 OTHER_VOLUME=/volume/$OTHER_UUID

@@ -8,11 +8,11 @@ set -uo pipefail
 
 REPO=$(cd "$(dirname "$0")/../.." && pwd)
 NAS=$REPO/platform/nas
-BASE=/persistent/unas-iscsi
+BASE=/persistent/unas-kit
 DEST=/data/unifi-core/config/http
 DRIVE=/usr/share/unifi-drive
 INCLUDES=/usr/share/unifi-core/http
-STATE=/run/unas-iscsi-nginx.state
+STATE=/run/unas-kit-nginx.state
 URL=http://127.0.0.1:8080
 OVERRIDE=unas-kit-override.js
 CHUNKS='WEBPACK_CHUNK_DRIVE_@ubnt/unifi-drive-ui@9.9.9'
@@ -140,15 +140,15 @@ echo 'window.chunk = true;' > "$DRIVE/ui/drive.1.chunk.js"
 cat > "$WORK/bin/systemctl" <<FAKE
 #!/bin/bash
 if [ -e "$WORK/volume-api" ]; then
-    echo "{ path=$BASE/ui/unas-iscsid ; argv[]=$BASE/ui/unas-iscsid -listen 127.0.0.1:16090 -csi-listen 127.0.0.1:16091 ; }"
+    echo "{ path=$BASE/ui/unas-kitd ; argv[]=$BASE/ui/unas-kitd -listen 127.0.0.1:16090 -csi-listen 127.0.0.1:16091 ; }"
 else
-    echo "{ path=$BASE/ui/unas-iscsid ; argv[]=$BASE/ui/unas-iscsid -listen 127.0.0.1:16090 ; }"
+    echo "{ path=$BASE/ui/unas-kitd ; argv[]=$BASE/ui/unas-kitd -listen 127.0.0.1:16090 ; }"
 fi
 FAKE
 chmod 755 "$WORK/bin/systemctl"
-# The three services the rules lead to: the API of Drive, unas-iscsid and its volume API.
+# The three services the rules lead to: the API of Drive, unas-kitd and its volume API.
 cat > "$WORK/backends.py" <<'PY'
-"""Answer in place of the API of Drive, of unas-iscsid and of its volume API."""
+"""Answer in place of the API of Drive, of unas-kitd and of its volume API."""
 import http.server
 import threading
 
@@ -212,7 +212,7 @@ check "another script of Drive keeps its long cache" sends /app-assets/drive/dri
 check "the override cannot be asked for directly" answers 404 "/$OVERRIDE"
 check "the address of a page of the kit is left to Drive" answers 200 /drive/s3
 check "iSCSI screens shown: the answer of Drive is rewritten" answers_with /proxy/drive/api/v1/systems/info '"lunAndHostGroupManagement":{"supported":true,"reason":"btrfs"}'
-check "calls of the iSCSI screens reach unas-iscsid" answers_with /proxy/drive/api/v2/iscsi/luns '{"luns":[]}'
+check "calls of the iSCSI screens reach unas-kitd" answers_with /proxy/drive/api/v2/iscsi/luns '{"luns":[]}'
 check "volume API not published" answers 404 /unas-iscsi/csi/v1/volumes/pvc-check
 
 echo "== volume API on"

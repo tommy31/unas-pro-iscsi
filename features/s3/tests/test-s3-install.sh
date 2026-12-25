@@ -35,7 +35,7 @@ fake() {
 # and a copy of s3-install.sh that only knows this root.
 new_case() {
     ROOT=$(mktemp -d)
-    BASE=$ROOT/persistent/unas-iscsi
+    BASE=$ROOT/persistent/unas-kit
     S3DIR=$BASE/s3
     UNITDIR=$ROOT/etc/systemd/system
     DATA=$ROOT/volume/$UUID/.srv/.unifi-drive/s3/.data

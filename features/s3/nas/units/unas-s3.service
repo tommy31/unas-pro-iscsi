@@ -17,10 +17,10 @@ User=unifi-drive
 Group=unifi-drive
 UMask=0007
 # Key pairs of the clients, in RCLONE_AUTH_KEY: a root-only file read by systemd, never a command-line argument.
-EnvironmentFile=/persistent/unas-iscsi/s3/auth.env
-# /persistent/unas-iscsi is reserved to root: systemd hands the certificate and its key to the service user.
-LoadCredential=tls.crt:/persistent/unas-iscsi/s3/tls.crt
-LoadCredential=tls.key:/persistent/unas-iscsi/s3/tls.key
+EnvironmentFile=/persistent/unas-kit/s3/auth.env
+# /persistent/unas-kit is reserved to root: systemd hands the certificate and its key to the service user.
+LoadCredential=tls.crt:/persistent/unas-kit/s3/tls.crt
+LoadCredential=tls.key:/persistent/unas-kit/s3/tls.key
 # Without a key pair rclone serves everyone: refuse to start instead.
 ExecStartPre=/bin/sh -c 'test -n "$$RCLONE_AUTH_KEY"'
 # --config /notfound: no rclone configuration file is read nor written, the one of Drive included.

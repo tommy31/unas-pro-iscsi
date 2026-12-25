@@ -31,7 +31,7 @@ import (
 
 // The API of the S3 page of the Drive interface. It is a client of the S3 server that
 // s3-install.sh sets up (rclone serve s3), reached on the loopback with one of
-// its key pairs: unas-iscsid never touches the files of the shared drive, so it
+// its key pairs: unas-kitd never touches the files of the shared drive, so it
 // needs no right on them, and what the page creates is created by rclone, like
 // what any S3 client creates.
 const (
@@ -519,7 +519,7 @@ func checkPrefix(prefix string) error {
 // change also needs the CSRF token of the session.
 func (a s3API) allow(req *http.Request, change bool) error {
 	if a.wr == nil {
-		return &refusal{http.StatusNotImplemented, "ErrNotImplemented", "unas-iscsid is read-only: the S3 page is not available"}
+		return &refusal{http.StatusNotImplemented, "ErrNotImplemented", "unas-kitd is read-only: the S3 page is not available"}
 	}
 	if change {
 		return a.wr.authorize(req)
@@ -660,7 +660,7 @@ func probe(ctx context.Context, setup s3Setup) (string, string) {
 		return "stopped", refused.msg
 	}
 	log.Printf("ERROR probe the S3 server: %v", err)
-	return "error", "the S3 server does not answer as expected, see the journal of unas-iscsid and of unas-s3"
+	return "error", "the S3 server does not answer as expected, see the journal of unas-kitd and of unas-s3"
 }
 
 // certificate answers GET /ext/s3/certificate: the certificate the clients must trust. It is not a secret.

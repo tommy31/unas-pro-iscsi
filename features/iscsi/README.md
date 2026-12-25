@@ -44,7 +44,7 @@ Record Size and Compression are ZFS settings: they are ignored.
 
 ![The card "LUNs & Snapshots" of the dashboard, under "Drives & Snapshots"](../../docs/images/drive-dashboard-luns-snapshots.png)
 
-**Something missing after the installation?** `cat /run/unas-iscsi-nginx.state` on the NAS must say `extension active` (see [After an update of Drive](../../docs/installation.md#after-an-update-of-drive)). In the browser, `console.table(unasProKit.files)` gives the state of each addition (see [Drive interface override](../../docs/drive-ui.md)).
+**Something missing after the installation?** `cat /run/unas-kit-nginx.state` on the NAS must say `extension active` (see [After an update of Drive](../../docs/installation.md#after-an-update-of-drive)). In the browser, `console.table(unasProKit.files)` gives the state of each addition (see [Drive interface override](../../docs/drive-ui.md)).
 
 ## Warnings and recommendations
 
@@ -52,7 +52,7 @@ Security:
 
 - Without CHAP, a host is recognised by its IQN only, and the portal listens on every network interface. Turn CHAP on and keep iSCSI on a trusted network.
 - CHAP is one-way. Its secret is stored in clear on the NAS, readable by root only.
-- `unas-iscsid` holds `CAP_SYS_ADMIN`: consider it a root service.
+- `unas-kitd` holds `CAP_SYS_ADMIN`: consider it a root service.
 
 Data:
 
@@ -70,7 +70,7 @@ Limits:
 - One schedule per LUN. A scheduled snapshot that fails is tried again at the next instant of the schedule only.
 - After an update of Drive, the iSCSI menu or what the kit adds to its screens may disappear when the new version is not supported. The targets keep serving.
 - The additions need the addition module of nginx and the manifest of Drive, which names its main script. Without one of them they are absent and the iSCSI screens stay.
-- The throughput is kept for one week, in `/persistent/unas-iscsi/ui/throughput.json`, written every 10 minutes and when the service stops. A restart loses the points in progress, an hour of the week view at most, and the chart draws one line across the time the service was stopped. A history file the service cannot read is logged and the throughput starts again from nothing.
+- The throughput is kept for one week, in `/persistent/unas-kit/ui/throughput.json`, written every 10 minutes and when the service stops. A restart loses the points in progress, an hour of the week view at most, and the chart draws one line across the time the service was stopped. A history file the service cannot read is logged and the throughput starts again from nothing.
 - Known issue: Drive cuts long Host Group names in the LUN panel.
 
 ## Reference

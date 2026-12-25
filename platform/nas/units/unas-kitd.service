@@ -5,13 +5,13 @@ Description=iSCSI API for the UniFi Drive web UI (lists LIO, creates, edits and 
 After=network.target mnt-iscsi.mount rtslib-fb-targetctl.service
 
 [Service]
-ExecStart=/persistent/unas-iscsi/ui/unas-iscsid \
+ExecStart=/persistent/unas-kit/ui/unas-kitd \
     -listen 127.0.0.1:16090 \
     -pool-id @POOL_UUID@ \
     -write-roles owner \
     -lun-dir /mnt/iscsi \
-    -helper /persistent/unas-iscsi/ui/lio_apply.py \
-    -throughput-file /persistent/unas-iscsi/ui/throughput.json
+    -helper /persistent/unas-kit/ui/lio_apply.py \
+    -throughput-file /persistent/unas-kit/ui/throughput.json
 Restart=on-failure
 RestartSec=5
 
@@ -26,7 +26,7 @@ RestartSec=5
 NoNewPrivileges=yes
 CapabilityBoundingSet=CAP_SYS_ADMIN
 ProtectSystem=strict
-ReadWritePaths=/persistent/unas-iscsi/ui /mnt/iscsi /sys/kernel/config /etc/rtslib-fb-target
+ReadWritePaths=/persistent/unas-kit/ui /mnt/iscsi /sys/kernel/config /etc/rtslib-fb-target
 ProtectHome=yes
 PrivateTmp=yes
 PrivateDevices=yes

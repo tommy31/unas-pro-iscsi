@@ -1,14 +1,14 @@
 #!/bin/bash
 # Remove the optional secrets vault from the NAS: the units of OpenBao, of its data and of the Secrets API,
 # their binaries, the configuration of the vault and the nginx rule of the Secrets API.
-# Usage: bash /persistent/unas-iscsi/secrets-uninstall.sh --keep-data | --delete-data
+# Usage: bash /persistent/unas-kit/secrets-uninstall.sh --keep-data | --delete-data
 #   --keep-data    the subvolume @secrets of the pool, the key of the vault, its certificate, init.json and the
 #                  token of the Secrets API stay: a later secrets-install.sh finds every secret again
 #   --delete-data  they are removed, with the two users: every secret is lost, with no way back
 # Nothing is changed if a check fails. Safe to run again after a failure. iSCSI, S3, Drive, SMB and NFS are not touched.
 set -euo pipefail
 
-BASE=/persistent/unas-iscsi
+BASE=/persistent/unas-kit
 SETTINGS=$BASE/settings.env
 UNITDIR=/etc/systemd/system
 SECRETS=/persistent/unas-secrets
@@ -17,7 +17,7 @@ SUBVOLUME=@secrets
 STORE=/mnt/secrets
 MOUNT_UNIT=mnt-secrets.mount
 UNITS="unas-secretsd.service unas-bao.service"
-NGINX_UNIT=unas-iscsi-nginx.service
+NGINX_UNIT=unas-kit-nginx.service
 USERS="unas-secrets unas-bao"
 # What secrets-install.sh creates outside the directory of the vault, and that only --delete-data removes.
 KEPT_FILES="init.json secretsd-token"

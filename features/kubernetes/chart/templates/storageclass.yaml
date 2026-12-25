@@ -12,7 +12,7 @@ metadata:
 provisioner: {{ include "unas-csi.driverName" . }}
 reclaimPolicy: {{ .Values.storageClass.reclaimPolicy }}
 volumeBindingMode: {{ .Values.storageClass.volumeBindingMode }}
-# The size of a LUN is fixed when unas-iscsid creates it.
+# The size of a LUN is fixed when unas-kitd creates it.
 allowVolumeExpansion: false
 {{- with .Values.storageClass.mountOptions }}
 mountOptions:

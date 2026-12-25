@@ -1,7 +1,7 @@
 // Command unas-csi-driver-iscsi is the CSI driver of the iSCSI service of a
 // UNAS Pro.
 //
-// Its controller asks unas-iscsid for one LUN behind its own target per volume
+// Its controller asks unas-kitd for one LUN behind its own target per volume
 // and allows on it the initiator of the node that mounts it. Its node plugin
 // logs the initiator of the host in to that target and mounts the disk.
 package main
@@ -53,7 +53,7 @@ func parseFlags(args []string) (settings, error) {
 	flags.StringVar(&s.endpoint, "endpoint", "unix:///csi/csi.sock", "unix socket the CSI services listen on")
 	flags.BoolVar(&s.controller, "controller", false, "serve the controller service: needs the -nas options")
 	flags.BoolVar(&s.node, "node", false, "serve the node service: needs the root of the host under -chroot-dir")
-	flags.StringVar(&s.nas.url, "nas-url", "", "volume API of unas-iscsid, such as https://192.168.1.106/unas-iscsi/csi/v1")
+	flags.StringVar(&s.nas.url, "nas-url", "", "volume API of unas-kitd, such as https://192.168.1.106/unas-iscsi/csi/v1")
 	flags.StringVar(&s.nas.tokenFile, "nas-token-file", "", "file that holds the bearer token of the NAS")
 	flags.StringVar(&s.nas.caFile, "nas-ca-file", "", "PEM certificate that signs the NAS certificate; no other authority is trusted")
 	flags.StringVar(&s.nas.serverName, "nas-tls-server-name", "", "name expected in the NAS certificate, when it differs from the host of -nas-url")

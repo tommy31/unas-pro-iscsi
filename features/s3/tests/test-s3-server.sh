@@ -12,7 +12,7 @@ SELF=$(cd "$(dirname "$0")" && pwd)/$(basename "$0")
 NAS=$(dirname "$SELF")/../nas
 LOG=/var/log/s3-test.log
 UUID=11111111-2222-3333-4444-555555555555
-BASE=/persistent/unas-iscsi
+BASE=/persistent/unas-kit
 S3DIR=$BASE/s3
 UNIT=unas-s3.service
 UNITDIR=/etc/systemd/system
@@ -70,7 +70,7 @@ UNIT
 }
 
 # Make the container look like the NAS after deploy.sh: the Drive user, a mounted Drive volume holding two
-# shared drives, and /persistent/unas-iscsi reserved to root with the scripts, the unit and the settings.
+# shared drives, and /persistent/unas-kit reserved to root with the scripts, the unit and the settings.
 prepare_nas() {
     useradd --system --uid 988 --user-group --no-create-home --shell /usr/sbin/nologin unifi-drive || return 1
     mkdir -p /pool "$VOLUME" && mount --bind /pool "$VOLUME" || return 1

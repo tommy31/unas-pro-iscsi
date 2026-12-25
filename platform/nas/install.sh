@@ -1,31 +1,31 @@
 #!/bin/bash
-# Install the UNAS iSCSI boot integration from /persistent/unas-iscsi into systemd: kernel modules,
+# Install the UNAS iSCSI boot integration from /persistent/unas-kit into systemd: kernel modules,
 # target restore, the API service of the Drive iSCSI screens and its nginx rules.
-# Usage: bash /persistent/unas-iscsi/install.sh
+# Usage: bash /persistent/unas-kit/install.sh
 # Run create-lun-storage.sh once before the first install.
 # Safe to run again, for example after a firmware update reset the root overlay.
 set -euo pipefail
 
-BASE=/persistent/unas-iscsi
+BASE=/persistent/unas-kit
 SETTINGS=$BASE/settings.env
 UNITDIR=/etc/systemd/system
 DROPIN_DIR=$UNITDIR/rtslib-fb-targetctl.service.d
 SAVECONFIG=/etc/rtslib-fb-target/saveconfig.json
-UNITS="unas-iscsi-modules.service mnt-iscsi.mount unas-iscsi-backup.path unas-iscsi-backup.service unas-iscsid.service unas-iscsi-nginx.service unas-iscsi-drive-watch.path unas-iscsi-drive-watch.service"
+UNITS="unas-iscsi-modules.service mnt-iscsi.mount unas-iscsi-backup.path unas-iscsi-backup.service unas-kitd.service unas-kit-nginx.service unas-kit-drive-watch.path unas-kit-drive-watch.service"
 # What nginx-apply.sh installs: the rules, and the interface override that the extension rule serves.
 NGINX_FILES="shared-runnable-iscsi-flag.conf shared-runnable-iscsi-api.conf shared-runnable-kit-override.conf shared-runnable-iscsi-csi.conf"
 UI_FILES="unas-kit-override.js unas-kit-override.js.sha256"
 # Written by nginx-apply.sh: which rules nginx runs with.
-NGINX_STATE=/run/unas-iscsi-nginx.state
+NGINX_STATE=/run/unas-kit-nginx.state
 # Started, never restarted: stopping rtslib-fb-targetctl.service clears every target from LIO.
 # mnt-iscsi.mount is deliberately absent: it must only start through rtslib-fb-targetctl.service,
 # after Ubiquiti's storage daemon has mounted the Drive volume.
-STARTED="unas-iscsi-modules.service unas-iscsi-backup.path unas-iscsi-drive-watch.path rtslib-fb-targetctl.service"
+STARTED="unas-iscsi-modules.service unas-iscsi-backup.path unas-kit-drive-watch.path rtslib-fb-targetctl.service"
 # Stateless: restarted so that a new binary or new nginx rules take effect.
-RESTARTED="unas-iscsid.service unas-iscsi-nginx.service"
+RESTARTED="unas-kitd.service unas-kit-nginx.service"
 
 # Print an error with its remediation and stop.
-fail() { echo "unas-iscsi: ERROR: $*" >&2; exit 1; }
+fail() { echo "unas-kit: ERROR: $*" >&2; exit 1; }
 
 # Print the value of one setting, read without executing the settings file.
 setting() { sed -n "s/^$1=//p" "$SETTINGS" | tail -n 1; }
@@ -46,7 +46,7 @@ grep -q '/@iscsi$' <<<"$subvolumes" || fail "no @iscsi subvolume in the pool; ru
 [ -d "$BASE/modules/$(uname -r)" ] || fail "no modules for kernel $(uname -r) in $BASE/modules; rebuild them with build.sh"
 [ -r "$BASE/load-modules.sh" ] || fail "missing $BASE/load-modules.sh"
 [ -r "$BASE/nginx-apply.sh" ] || fail "missing $BASE/nginx-apply.sh"
-[ -x "$BASE/ui/unas-iscsid" ] || fail "missing or not executable: $BASE/ui/unas-iscsid; copy the service binary again"
+[ -x "$BASE/ui/unas-kitd" ] || fail "missing or not executable: $BASE/ui/unas-kitd; copy the service binary again"
 [ -r "$BASE/ui/lio_apply.py" ] || fail "missing $BASE/ui/lio_apply.py"
 for file in $NGINX_FILES; do
     [ -r "$BASE/nginx/$file" ] || fail "missing $BASE/nginx/$file"
@@ -71,7 +71,7 @@ install -d -m 0700 /etc/rtslib-fb-target /etc/rtslib-fb-target/backup
 # After a firmware update /etc is reset: bring back the last saved target configuration.
 if [ ! -e "$SAVECONFIG" ] && [ -r "$BASE/saveconfig.json" ]; then
     install -m 0600 "$BASE/saveconfig.json" "$SAVECONFIG"
-    echo "unas-iscsi: restored $SAVECONFIG from $BASE"
+    echo "unas-kit: restored $SAVECONFIG from $BASE"
 fi
 
 systemctl daemon-reload
@@ -79,11 +79,11 @@ systemctl daemon-reload
 systemctl enable $STARTED $RESTARTED
 # shellcheck disable=SC2086
 systemctl start $STARTED
-systemctl restart unas-iscsid.service
+systemctl restart unas-kitd.service
 if [ -e "$SAVECONFIG" ]; then
     systemctl start unas-iscsi-backup.service
 fi
 # Last: its rules lead to the service restarted above, and its failure leaves the rest installed.
-systemctl restart unas-iscsi-nginx.service \
-    || fail "installed, but nginx runs without some rules of the kit; see $NGINX_STATE and: journalctl -u unas-iscsi-nginx.service"
-echo "unas-iscsi: installed. At boot, rtslib-fb-targetctl.service restores the targets and unas-iscsi-nginx.service puts the nginx rules back."
+systemctl restart unas-kit-nginx.service \
+    || fail "installed, but nginx runs without some rules of the kit; see $NGINX_STATE and: journalctl -u unas-kit-nginx.service"
+echo "unas-kit: installed. At boot, rtslib-fb-targetctl.service restores the targets and unas-kit-nginx.service puts the nginx rules back."

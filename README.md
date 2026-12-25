@@ -31,8 +31,8 @@ UniFi OS and Drive stay as Ubiquiti ships them. The kit adds its own files besid
    - one sends the calls of these screens (`/proxy/drive/api/v2/iscsi/`) to the service of the kit instead of the server of Drive, after the UniFi OS session check;
    - one appends the override script of the kit to the main script of Drive when nginx serves it. The script changes what Drive draws, with the components of Drive: CHAP and snapshots in the iSCSI panels, iSCSI figures on the dashboard, the S3 page. See [Drive interface override](docs/drive-ui.md).
 
-   nginx empties this directory each time it starts. A unit puts the rules back, by group: the iSCSI screens, the extension, and the Kubernetes API when it is on. A group that `nginx -t` refuses is withdrawn alone; the others stay. The extension rule is written for the script that the manifest of Drive names, and written again when an update of Drive changes that manifest. `/run/unas-iscsi-nginx.state` gives the state of each group.
-3. **Service.** `unas-iscsid` runs as root and listens on the loopback only: it answers what nginx passes on. It drives LIO, takes the snapshots and talks to the S3 server.
+   nginx empties this directory each time it starts. A unit puts the rules back, by group: the iSCSI screens, the extension, and the Kubernetes API when it is on. A group that `nginx -t` refuses is withdrawn alone; the others stay. The extension rule is written for the script that the manifest of Drive names, and written again when an update of Drive changes that manifest. `/run/unas-kit-nginx.state` gives the state of each group.
+3. **Service.** `unas-kitd` runs as root and listens on the loopback only: it answers what nginx passes on. It drives LIO, takes the snapshots and talks to the S3 server.
 4. **Storage.** The LUN images are in a btrfs subvolume of their own, `@iscsi`, beside the one Drive uses and mounted after the storage daemon of Ubiquiti. The S3 objects are plain files in the folder `buckets` of a Drive shared drive.
 
 `uninstall.sh` removes all of it and leaves Drive, SMB and NFS untouched.
@@ -41,7 +41,7 @@ UniFi OS and Drive stay as Ubiquiti ships them. The kit adds its own files besid
 
 | Where | What |
 |---|---|
-| `/persistent/unas-iscsi/` | scripts, units, nginx rules, settings, kernel modules, the service binary, the interface override |
+| `/persistent/unas-kit/` | scripts, units, nginx rules, settings, kernel modules, the service binary, the interface override |
 | `/etc/systemd/system/` | eight units and one drop-in: module loading, mount of `@iscsi`, the service, the nginx rules, a watch on the updates of Drive, a copy of the saved targets |
 | `/data/unifi-core/config/http/` | two rules `shared-runnable-iscsi-*.conf`, the rule `shared-runnable-kit-override.conf` and the override script `unas-kit-override.js` it appends |
 | storage pool | the subvolume `@iscsi`, mounted on `/mnt/iscsi` |
@@ -51,8 +51,6 @@ UniFi OS and Drive stay as Ubiquiti ships them. The kit adds its own files besid
 | with S3 | `unas-s3.service`, a certificate and key pairs, one port (9000 by default) |
 | with Kubernetes | a token, one more nginx rule, an API under `/unas-iscsi/csi/v1/` |
 | with Secrets | the subvolume `@secrets` of the pool (data of the vault), `/persistent/unas-secrets/` (OpenBao and the key of the vault), three units, two users, one more nginx rule; on request, one HTTPS port (8200 by default) |
-
-The names on the NAS are those of the first feature: `unas-iscsid`, `/persistent/unas-iscsi`.
 
 ## Get started
 
@@ -66,7 +64,7 @@ The names on the NAS are those of the first feature: `unas-iscsid`, `/persistent
 |---|---|
 | `platform/` | what every feature needs: installation scripts, units, the rule that appends the interface override |
 | `features/<name>/` | one feature: `nas/` is copied to the NAS, `tests/` holds its tests |
-| `server/` | `unas-iscsid`, in Go: the API the screens of Drive and the override call |
+| `server/` | `unas-kitd`, in Go: the API the screens of Drive and the override call |
 | `ui/` | the override of the Drive interface: one file per place of a screen of Drive ([guide](docs/drive-ui.md)) |
 | `deploy.sh` | copies `platform/nas` and every `features/*/nas` to the NAS |
 | `docs/` | installation guide, guide of the interface override, screenshots |

@@ -11,7 +11,7 @@ const { ok, running, openS3, pageText, tags, one, press } = require("./s3-stand-
 const FILE = FILES.page;
 const PARTS = "pages/s3/DriveParts";
 
-const INSTALL = "ssh root@nas.example 'bash /persistent/unas-iscsi/s3-install.sh'";
+const INSTALL = "ssh root@nas.example 'bash /persistent/unas-kit/s3-install.sh'";
 // What the page draws under its search field for each state of a server that does not run.
 const NOT_RUNNING = {
   stopped: "Create Bucket S3 Server Stopped Connection Details Refresh Clear Filters Added by unas-pro-kit, not by Ubiquiti. S3 Server Stopped The S3 server is installed but does not answer. On the NAS, over SSH: "
@@ -22,7 +22,7 @@ const NOT_RUNNING = {
     + "In platform/nas/settings.env of unas-pro-kit, set S3_SHARE to its name and S3_HOSTS to the addresses the clients will use. "
     + "Then, from the workstation: ./deploy.sh root@nas.example " + INSTALL,
   error: "Create Bucket S3 Server Error Connection Details Refresh Clear Filters Added by unas-pro-kit, not by Ubiquiti. S3 Server Error The S3 server does not answer as expected. On the NAS, over SSH: "
-    + "bash /persistent/unas-iscsi/s3-install.sh journalctl -u unas-iscsid -u unas-s3 -n 50",
+    + "bash /persistent/unas-kit/s3-install.sh journalctl -u unas-kitd -u unas-s3 -n 50",
 };
 
 test("a server that does not run: the list of the buckets with \"Create Bucket\" off, and the commands that bring it up", async () => {
@@ -53,7 +53,7 @@ test("a command is copied with the address of the NAS in it", async () => {
   Object.defineProperty(globalThis.navigator, "clipboard", { configurable: true, value: { writeText: (text) => Promise.resolve(copied.push(text)) } });
   const { renderer } = await openS3("/s3", { ...KIT, "ext/s3/status": ok({ state: "not_installed" }) }, "192.0.2.7");
   await press(one(renderer, "button", "Copy Command"));
-  assert.deepEqual(copied, ["ssh root@192.0.2.7 'bash /persistent/unas-iscsi/s3-install.sh'"]);
+  assert.deepEqual(copied, ["ssh root@192.0.2.7 'bash /persistent/unas-kit/s3-install.sh'"]);
   assert.equal(one(renderer, "button", "Command Copied").type, "button");
 });
 

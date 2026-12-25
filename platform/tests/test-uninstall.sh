@@ -11,7 +11,7 @@ UUID=11111111-2222-3333-4444-555555555555
 IMAGE=/var/tmp/unas-iscsi-test-pool.img
 CHECK=/run/unas-iscsi-test-check
 PACKAGES="targetcli-fb python3-rtslib-fb python3-configshell-fb python3-pyparsing python3-pyudev python3-six"
-UNITS="unas-iscsi-nginx.service unas-iscsi-drive-watch.path unas-iscsi-drive-watch.service unas-iscsid.service unas-iscsi-backup.path unas-iscsi-backup.service unas-iscsi-modules.service mnt-iscsi.mount"
+UNITS="unas-kit-nginx.service unas-kit-drive-watch.path unas-kit-drive-watch.service unas-kitd.service unas-iscsi-backup.path unas-iscsi-backup.service unas-iscsi-modules.service mnt-iscsi.mount"
 LOOP=
 failures=0
 
@@ -67,7 +67,7 @@ fake() {
 new_case() {
     local unit name
     ROOT=$(mktemp -d)
-    BASE=$ROOT/persistent/unas-iscsi
+    BASE=$ROOT/persistent/unas-kit
     UNITDIR=$ROOT/etc/systemd/system
     NGINX_DIR=$ROOT/data/unifi-core/config/http
     CONFIGFS=$ROOT/sys/kernel/config/target
@@ -80,7 +80,7 @@ new_case() {
         "$ROOT/etc/rtslib-fb-target/backup" "$ROOT/root/.targetcli" "$ROOT/sys/module/ext4" "$ROOT/run" \
         "$CONFIGFS/iscsi/iqn.2026-12.lan.unas:t1/tpgt_1/acls/iqn.2026-12.lan.host:a"
     printf 'POOL_UUID=%s\n' "$UUID" > "$BASE/settings.env"
-    touch "$BASE/install.sh" "$BASE/ui/unas-iscsid" "$BASE/ui/throughput.json" "$BASE/saveconfig.json" \
+    touch "$BASE/install.sh" "$BASE/ui/unas-kitd" "$BASE/ui/throughput.json" "$BASE/saveconfig.json" \
         "$ROOT/etc/rtslib-fb-target/saveconfig.json" "$UNITDIR/rtslib-fb-targetctl.service.d/10-unas-iscsi.conf" \
         "$UNITDIR/ssh.service" "$NGINX_DIR/shared-runnable-drive.conf"
     for unit in $UNITS; do
@@ -89,7 +89,7 @@ new_case() {
     for name in flag api csi; do
         touch "$NGINX_DIR/shared-runnable-iscsi-$name.conf"
     done
-    touch "$NGINX_DIR/shared-runnable-kit-override.conf" "$NGINX_DIR/unas-kit-override.js" "$ROOT/run/unas-iscsi-nginx.state"
+    touch "$NGINX_DIR/shared-runnable-kit-override.conf" "$NGINX_DIR/unas-kit-override.js" "$ROOT/run/unas-kit-nginx.state"
     for name in target_core_mod target_core_file iscsi_target_mod; do
         mkdir "$ROOT/sys/module/$name"
     done
@@ -108,7 +108,7 @@ new_case() {
         ": > '$STATE/packages'" "mv '$BIN/targetctl' '$ROOT/targetctl.purged'"
     sed -e "s#/persistent/#$ROOT/persistent/#g" -e "s#/etc/#$ROOT/etc/#g" -e "s#/data/#$ROOT/data/#g" \
         -e "s#/sys/#$ROOT/sys/#g" -e "s#/mnt/iscsi#$ROOT/mnt/iscsi#g" -e "s#/root/#$ROOT/root/#g" \
-        -e "s#=/volume/#=$ROOT/volume/#g" -e "s#=/run/unas-iscsi-nginx#=$ROOT/run/unas-iscsi-nginx#" \
+        -e "s#=/volume/#=$ROOT/volume/#g" -e "s#=/run/unas-kit-nginx#=$ROOT/run/unas-kit-nginx#" \
         "$NAS/uninstall.sh" > "$ROOT/uninstall.sh"
 }
 
@@ -166,7 +166,7 @@ before() {
 # Tell whether the NAS is exactly as the case started: nothing stopped, removed or purged.
 nothing_changed() {
     never_called "^(systemctl|rmmod|targetctl|nginx|apt-get purge)" && [ -e "$NGINX_DIR/shared-runnable-iscsi-flag.conf" ] \
-        && [ -e "$UNITDIR/unas-iscsid.service" ] && [ -e "$BASE/install.sh" ] && [ -e "$ROOT/etc/rtslib-fb-target/saveconfig.json" ]
+        && [ -e "$UNITDIR/unas-kitd.service" ] && [ -e "$BASE/install.sh" ] && [ -e "$ROOT/etc/rtslib-fb-target/saveconfig.json" ]
 }
 
 # Tell whether no file of the integration is left outside the pool.
@@ -177,7 +177,7 @@ all_files_removed() {
     done
     [ ! -e "$UNITDIR/rtslib-fb-targetctl.service.d" ] && [ ! -e "$ROOT/etc/rtslib-fb-target" ] && [ ! -e "$ROOT/root/.targetcli" ] \
         && [ ! -e "$LUN_MOUNT" ] && [ ! -e "$BASE" ] && [ -z "$(find "$NGINX_DIR" -name '*iscsi*' -o -name '*kit-override*')" ] \
-        && [ ! -e "$ROOT/run/unas-iscsi-nginx.state" ]
+        && [ ! -e "$ROOT/run/unas-kit-nginx.state" ]
 }
 
 # Tell whether the three LIO modules are unloaded and no other module was touched.
@@ -230,10 +230,10 @@ check "exit status 0" succeeded
 check "no file of the integration left" all_files_removed
 check "rule of Drive kept" test -e "$NGINX_DIR/shared-runnable-drive.conf"
 check "unit of another service kept" test -e "$UNITDIR/ssh.service"
-check "the unit that puts the rules back is disabled before nginx reloads" before "systemctl disable --now unas-iscsi-nginx.service" "nginx -s reload"
-check "the watch on Drive is disabled before nginx reloads" before "systemctl disable --now unas-iscsi-drive-watch.path" "nginx -s reload"
+check "the unit that puts the rules back is disabled before nginx reloads" before "systemctl disable --now unas-kit-nginx.service" "nginx -s reload"
+check "the watch on Drive is disabled before nginx reloads" before "systemctl disable --now unas-kit-drive-watch.path" "nginx -s reload"
 check "nginx checked before it reloads" before "nginx -t" "nginx -s reload"
-check "API service stopped" called "systemctl disable --now unas-iscsid.service"
+check "API service stopped" called "systemctl disable --now unas-kitd.service"
 check "module loading disabled at boot" called "systemctl disable --now unas-iscsi-modules.service"
 check "target restore disabled at boot" called "systemctl disable --now rtslib-fb-targetctl.service"
 check "targets removed before the modules are unloaded" before "targetctl clear" "rmmod iscsi_target_mod"
