@@ -1,0 +1,212 @@
+name: csi-driver
+
+# Checks of the CSI driver and of its chart. Runs on pull requests and pushes to
+# main, and is reused by the release workflow before anything is published.
+on:
+  pull_request:
+    paths:
+      - "features/kubernetes/driver/**"
+      - "features/kubernetes/chart/**"
+      - ".github/workflows/csi-driver*.yml"
+  push:
+    branches: [main]
+    paths:
+      - "features/kubernetes/driver/**"
+      - "features/kubernetes/chart/**"
+      - ".github/workflows/csi-driver*.yml"
+  workflow_call:
+
+# Read-only by default: only the publishing job of the release workflow writes.
+permissions:
+  contents: read
+
+# A new push replaces the checks still running on the same pull request. Runs on
+# main and on tags are never cancelled: each commit keeps its own result. The name
+# of the workflow that started the run keeps a release apart from the checks of main.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  # Proves the driver is gofmt-clean, vet-clean, race-free and covered by at least 85 % of its statements.
+  go:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: features/kubernetes/driver
+    env:
+      # Floor of the statement coverage. A change that lowers it below must add tests.
+      COVERAGE_MIN: "85"
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The checks use the compiler that builds the image: go.mod only names the oldest one allowed.
+      - name: Read the Go release of the Dockerfile
+        id: go
+        run: |
+          release="$(sed -n 's/^FROM .*golang:\([0-9][0-9.]*\).*/\1/p' Dockerfile)"
+          if [ -z "$release" ]; then
+            echo "no golang image found in the Dockerfile" >&2
+            exit 1
+          fi
+          echo "release=${release}" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ steps.go.outputs.release }}
+          check-latest: true
+          cache-dependency-path: features/kubernetes/driver/go.sum
+
+      - name: Check formatting
+        run: |
+          unformatted="$(gofmt -l .)"
+          if [ -n "$unformatted" ]; then
+            echo "not gofmt-formatted:" >&2
+            echo "$unformatted" >&2
+            exit 1
+          fi
+
+      - name: Vet
+        run: go vet ./...
+
+      - name: Test with the race detector and coverage
+        run: go test -race -covermode=atomic -coverprofile=coverage.out ./...
+
+      - name: Enforce the coverage floor
+        run: |
+          total="$(go tool cover -func=coverage.out | awk '/^total:/ {print $NF}')"
+          echo "total coverage: ${total}"
+          awk -v t="${total%\%}" -v min="$COVERAGE_MIN" 'BEGIN { exit !(t + 0 >= min + 0) }' || {
+            echo "coverage ${total} is below ${COVERAGE_MIN}%" >&2
+            exit 1
+          }
+
+  # Proves no known vulnerability reaches a function the driver calls, in the Go toolchain or its dependencies.
+  vulncheck:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: features/kubernetes/driver
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The checks use the compiler that builds the image: go.mod only names the oldest one allowed.
+      - name: Read the Go release of the Dockerfile
+        id: go
+        run: |
+          release="$(sed -n 's/^FROM .*golang:\([0-9][0-9.]*\).*/\1/p' Dockerfile)"
+          if [ -z "$release" ]; then
+            echo "no golang image found in the Dockerfile" >&2
+            exit 1
+          fi
+          echo "release=${release}" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ steps.go.outputs.release }}
+          check-latest: true
+          cache-dependency-path: features/kubernetes/driver/go.sum
+
+      - name: Scan the reachable code
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
+
+  # Proves the chart renders with the values it requires, and that its version is the appVersion of the image.
+  chart:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: features/kubernetes
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Helm
+        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: v3.22.2
+
+      - name: Check that the chart version equals its appVersion
+        run: |
+          version="$(awk -F': *' '$1 == "version" {gsub(/"/, "", $2); print $2}' chart/Chart.yaml)"
+          app_version="$(awk -F': *' '$1 == "appVersion" {gsub(/"/, "", $2); print $2}' chart/Chart.yaml)"
+          if [ -z "$version" ] || [ "$version" != "$app_version" ]; then
+            echo "chart version (${version}) must equal appVersion (${app_version}) in chart/Chart.yaml" >&2
+            exit 1
+          fi
+
+      # The three values without default are set, as the README sets them: lint fails on missing ones.
+      - name: Lint the chart
+        run: |
+          helm lint --strict chart \
+            --set nas.url=https://192.0.2.10/unas-iscsi/csi/v1 \
+            --set nas.existingSecret=unas-csi \
+            --set storageClass.portal=192.0.2.10:3260
+
+      - name: Render the chart
+        run: |
+          helm template unas-csi chart --namespace unas-csi \
+            --set nas.url=https://192.0.2.10/unas-iscsi/csi/v1 \
+            --set nas.existingSecret=unas-csi \
+            --set storageClass.portal=192.0.2.10:3260 > /dev/null
+
+  # Proves the image builds for amd64 and arm64, and that the amd64 image has no fixable HIGH or CRITICAL vulnerability.
+  image:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The runtime stage of the Dockerfile installs packages: arm64 needs an emulator on an amd64 runner.
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+
+      - name: Set up Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Build both platforms without pushing
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: features/kubernetes/driver
+          platforms: linux/amd64,linux/arm64
+          push: false
+          build-args: |
+            VERSION=ci
+
+      # A multi-platform build cannot be loaded into the daemon: the amd64 image is built again to be scanned.
+      - name: Build the amd64 image for the scan
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: features/kubernetes/driver
+          platforms: linux/amd64
+          load: true
+          tags: unas-csi-driver-iscsi:scan
+          build-args: |
+            VERSION=ci
+
+      # Only fixable findings fail the build: an unfixed one cannot be acted on here.
+      - name: Scan the image
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: unas-csi-driver-iscsi:scan
+          version: v0.70.0
+          vuln-type: os,library
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+          format: table
