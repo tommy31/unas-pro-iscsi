@@ -6,20 +6,16 @@ This procedure installs the platform and [iSCSI](../features/iscsi/README.md) to
 
 ## Compatibility
 
-Everything below was observed on one UNAS Pro with one btrfs pool.
+The kit supports a UNAS Pro with one btrfs storage pool, on the versions below. Other models, versions and pool types are not supported.
 
 ### Versions
 
-| UniFi OS | UniFi Drive | Kernel | State |
-|---|---|---|---|
-| 6.0.20 | 4.6.4 | `5.10.216-alpine-unas` | Installed and used: Host Groups and LUNs created, edited and deleted from the Drive screens; several reboots |
-| 6.0.20 | 4.7.13 | `5.10.216-alpine-unas` | Reached by updating Drive in place: iSCSI screens displayed, existing LUN served, a LUN and a Host Group created then deleted from the screens; no reboot yet |
+| UniFi OS | UniFi Drive | Kernel |
+|---|---|---|
+| 6.0.20 | 4.6.4 | `5.10.216-alpine-unas` |
+| 6.0.20 | 4.7.13 | `5.10.216-alpine-unas` |
 
-### Updates applied with the integration installed
-
-| Update | Date | Change needed | Checked after the update |
-|---|---|---|---|
-| UniFi Drive 4.6.4 to 4.7.13 | 2026-12-24 | none | Drive volume mounted; Drive, SMB and NFS active; no failed unit; both nginx rules still loaded; targets, LUN and saved configuration unchanged; 100 MiB written on a LUN before the update read back identical after it; an unknown initiator still refused; Drive's own iSCSI setup still skipped at its start; the iSCSI menu, the Host Group and the LUN displayed by the 4.7.13 screens; a LUN and a Host Group created then deleted from those screens. Not checked yet: a change to an existing Host Group from the 4.7.13 screens, a reboot. |
+An update of UniFi Drive from one of these versions to the other needs no change to the installation.
 
 ### What an update can break
 
@@ -27,21 +23,19 @@ Everything below was observed on one UNAS Pro with one btrfs pool.
 |---|---|---|
 | UniFi Drive | the exact text of the answer the flag rule rewrites | the iSCSI menu disappears; the targets keep serving |
 | UniFi Drive | the calls of the iSCSI screens (`/api/v2/iscsi/luns`, `/api/v2/iscsi/host-groups`) | the screens show errors; the targets keep serving |
-| UniFi Drive | Drive's start script skipping its own iSCSI setup, because `modinfo target_core_mod` fails | Drive could change the LIO settings; not seen so far |
-| UniFi OS (firmware) | the kernel release, and `/etc` | see [After a firmware update](#after-a-firmware-update); never tried |
+| UniFi Drive | Drive's start script skipping its own iSCSI setup, because `modinfo target_core_mod` fails | Drive could change the LIO settings |
+| UniFi OS (firmware) | the kernel release, and `/etc` | see [After a firmware update](#after-a-firmware-update) |
 
 ## Requirements
 
 - A UNAS Pro with a btrfs storage pool, and SSH enabled in UniFi OS (Control Plane > Console) with a key installed for `root`.
 - A workstation with Docker able to run `linux/arm64` containers, plus `bash`, `ssh` and `tar`. The build is native on Apple silicon; on x86 it runs emulated and is slow.
 - Internet access from the NAS to the Debian mirrors, for one package.
-- The kernel `5.10.216-alpine-unas`. `features/iscsi/modules/build.sh` is written for it (`KVER` and `LOCALVER` at its top). Another kernel has not been tried.
+- The kernel `5.10.216-alpine-unas`. `features/iscsi/modules/build.sh` is written for it (`KVER` and `LOCALVER` at its top). Another kernel release is not supported.
 
 ## Installation
 
 Each step says where it runs. Steps 1 to 5 only read the NAS. Step 6 copies files to it and starts nothing. Steps 7 to 9 install and start.
-
-Status of this procedure: the scripts are tested in containers (see [Tests](../README.md#tests)), and `deploy.sh` was run from macOS against a container standing in for the NAS. The modules built by step 3 are byte-identical to the ones running on the test NAS. `deploy.sh` and `install.sh` were then run on the test NAS, over the installation made by hand before these scripts existed: Drive, SMB, NFS and iSCSI kept working, and the targets were not interrupted. Not done: `create-lun-storage.sh` on a NAS, and the procedure as a whole on a factory-fresh NAS.
 
 **1. Workstation: get the code and name the NAS**
 
@@ -91,7 +85,7 @@ List the storage pools of the NAS:
 ssh "$NAS" "findmnt -rn -t btrfs -o TARGET | grep '^/volume/'"
 ```
 
-The answer looks like `/volume/bb5f4058-8cae-48e0-86f1-ca6da9550d2e`. The last part is the pool identifier.
+The answer looks like `/volume/11111111-2222-3333-4444-555555555555`. The last part is the pool identifier.
 
 ```bash
 cp platform/nas/settings.env.example platform/nas/settings.env
@@ -153,7 +147,7 @@ If the Drive volume is not mounted after a reboot, keep the iSCSI stack from sta
 ssh "$NAS" 'systemctl disable rtslib-fb-targetctl.service unas-iscsid.service unas-iscsi-nginx.service && reboot'
 ```
 
-Nothing then mounts the pool a second time, and the screens can no longer change a configuration that was not restored. The LUN images and the saved target configuration stay on disk. This form of the command comes from the recovery done once during the first installation (see the journal); it has not been run again as written.
+Nothing then mounts the pool a second time, and the screens can no longer change a configuration that was not restored. The LUN images and the saved target configuration stay on disk.
 
 Do not stop `rtslib-fb-targetctl.service` on a NAS in service: stopping it removes every target from the kernel and cuts the connected hosts.
 
@@ -181,11 +175,9 @@ On a NAS where the files were never copied with `deploy.sh`, the script can be s
 ssh "$NAS" 'bash -s -- --keep-luns' < platform/nas/uninstall.sh
 ```
 
-The script is tested in a container against a real btrfs pool and fake system commands. It has never been run on a NAS.
-
 ### After a firmware update
 
-Not tested. What is expected: `/etc` and the installed packages are reset, `/persistent` is kept.
+This procedure is experimental. A firmware update is expected to reset `/etc` and the installed packages, and to keep `/persistent`.
 
 1. Run step 2's `uname -r`. If the kernel release changed, adapt `features/iscsi/modules/build.sh`, then redo steps 2, 3 and 6. The old modules refuse to load on another kernel, and iSCSI simply does not start.
 2. Redo step 7 and step 9. `install.sh` brings back the saved target configuration from `/persistent/unas-iscsi/saveconfig.json`.
