@@ -1,5 +1,5 @@
 [Unit]
-Description=Put the iSCSI rules back into the UniFi OS nginx after each nginx start
+Description=Put the rules of the kit back into the UniFi OS nginx after each nginx start
 ConditionPathExists=/persistent/unas-iscsi/nginx-apply.sh
 RequiresMountsFor=/persistent
 # nginx.service empties its include directory when it starts: follow each of its starts and restarts.
@@ -10,7 +10,7 @@ PartOf=nginx.service
 Type=oneshot
 RemainAfterExit=yes
 ExecStart=/bin/bash /persistent/unas-iscsi/nginx-apply.sh
-# The script waits up to 300 s for unifi-core to write the Drive rules.
+# The script waits up to 300 s for unifi-core to write the Drive rules, then 20 s for the main script of Drive.
 TimeoutStartSec=360
 SyslogIdentifier=unas-iscsi
 
