@@ -148,7 +148,7 @@ kit.define("pages/s3/BucketBrowser", function (drive) {
       });
     }
 
-    var left = create(parts.Scroll, { padding: "full", direction: "vertical", alwaysScrollable: true }, create(parts.Sidebar, null,
+    var left = create(parts.Scroll, { padding: "full", direction: "vertical", alwaysScrollable: true }, create(files.Column, null,
       create(parts.Row, null, create(files.Grow, null,
         create(parts.Search, { "aria-label": "Search in " + here, placeholder: "Search in " + here, value: search[0], onChange: search[1] }))),
       create(parts.Row, null,

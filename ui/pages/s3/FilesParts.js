@@ -3,7 +3,7 @@
 // Source files of Drive: SearchActionsSection (the buttons of the column), styles "Header" and
 // Breadcrumb (the path), TableHeadRow, TableRow and the table "styles" (the rows), ListMenu (the menu
 // of a row), SidePanelActionButton (the place of an action of the side panel).
-// Draws: a button of the column, the header and the path, the lines of the table with their checkbox
+// Draws: the column and a button of it, the header and the path, the lines of the table with their checkbox
 // and their icon, the list of a menu and its divider, the place of an action of the side panel.
 // Drawn with: styled-components and the theme of Drive, its button, its checkbox, its folder and its
 // file. The rules are those of the source files above: Drive loads them with its own pages only, or
@@ -26,6 +26,8 @@ kit.define("pages/s3/FilesParts", function (drive) {
 
   var ColumnButton = styled(parts.Button).withConfig({ displayName: "UnasKitS3Files__StyledButton" })(["padding:0 4px;height:32px;"]);
   var Grow = styled.div.withConfig({ displayName: "UnasKitS3Files__Grow" })(["flex:1;min-width:0;> *{width:100%;}"]);
+  // The column of Drive is as high as what it holds: this one fills its area, so that its last line can sit at the bottom.
+  var Column = styled(parts.Sidebar).withConfig({ displayName: "UnasKitS3Files__Column" })(["min-height:100%;"]);
   var Header = styled.div.withConfig({ displayName: "UnasKitS3Files__StyledHeader" })(
     ["box-sizing:content-box;min-height:32px;padding:var(--spacing-compact-medium,12px) var(--spacing-compact-medium,12px) 4px var(--spacing-compact-medium,12px);" +
       "display:flex;justify-content:space-between;align-items:center;"]);
@@ -82,7 +84,7 @@ kit.define("pages/s3/FilesParts", function (drive) {
   }
 
   return {
-    ColumnButton: ColumnButton, Grow: Grow, Header: Header, Notices: Notices, Breadcrumb: Breadcrumb, HeadRow: HeadRow, Line: Line, Content: Content,
+    ColumnButton: ColumnButton, Grow: Grow, Column: Column, Header: Header, Notices: Notices, Breadcrumb: Breadcrumb, HeadRow: HeadRow, Line: Line, Content: Content,
     Cell: Cell, NameText: NameText, MenuPlace: MenuPlace, Check: Check, FolderIcon: FolderIcon, FileIcon: FileIcon, Menu: Menu, Divider: Divider,
     OnNarrow: OnNarrow, ActionPlace: ActionPlace, Value: Value,
   };
