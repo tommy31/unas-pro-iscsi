@@ -7,22 +7,22 @@
 const { TestRenderer, ORIGINAL, Router, Drive, STOCK, load, restore } = require("../../stand-ins.js");
 
 const BASE = "/proxy/drive/api/v2/secrets/";
-const STATUS = { state: "running", version: "2.7.4", kubernetesFolder: "k8s" };
+const STATUS = { state: "running", version: "2.7.4" };
 const TICKET = "T".repeat(43);
-const EMPTY = { folders: [], secrets: [], truncated: false };
-const LISTS = {
-  "": { folders: [{ name: "k8s" }, { name: "ops" }], secrets: [{ name: "demo", version: 3, updated: "2026-12-01T08:30:00Z" }], truncated: false },
-  "k8s/": { folders: [{ name: "apps" }], secrets: [{ name: "db", version: 1, updated: "2026-11-20T08:30:00Z" }], truncated: false },
-  "k8s/apps/": { folders: [], secrets: [{ name: "api-key", version: 2, updated: "2026-12-02T08:30:00Z" }], truncated: false },
-  "ops/": EMPTY,
-};
-// What the API says of one secret: its key names and its versions. Never a value.
+// The secrets of the vault, as the API lists them: sorted by name, one part each.
+const SECRETS = [
+  { name: "db", version: 1, updated: "2026-11-20T08:30:00Z" },
+  { name: "demo", version: 3, updated: "2026-12-01T08:30:00Z" },
+  { name: "web", version: 4, updated: "2026-12-03T08:30:00Z" },
+];
+// What the API says of one secret: its versions. Never a value.
 const DESCRIBED = {
-  "k8s/db": { path: "k8s/db", keys: ["password", "user"], version: 1, created: "2026-11-20T08:00:00Z", updated: "2026-11-20T08:30:00Z", versions: [{ version: 1, created: "2026-11-20T08:30:00Z", deleted: false, destroyed: false }] },
-  "demo": { path: "demo", keys: ["token"], version: 3, created: "2026-11-01T08:00:00Z", updated: "2026-12-01T08:30:00Z", versions: [
+  db: { name: "db", version: 1, created: "2026-11-20T08:00:00Z", updated: "2026-11-20T08:30:00Z", versions: [{ version: 1, created: "2026-11-20T08:30:00Z", deleted: false, destroyed: false }] },
+  demo: { name: "demo", version: 3, created: "2026-11-01T08:00:00Z", updated: "2026-12-01T08:30:00Z", versions: [
     { version: 3, created: "2026-12-01T08:30:00Z", deleted: false, destroyed: false },
     { version: 2, created: "2026-11-15T08:30:00Z", deleted: true, destroyed: false },
   ] },
+  web: { name: "web", version: 4, created: "2026-11-01T08:00:00Z", updated: "2026-12-03T08:30:00Z", versions: [{ version: 4, created: "2026-12-03T08:30:00Z", deleted: false, destroyed: false }] },
 };
 
 // Returns one answer of the API.
@@ -32,7 +32,7 @@ function ok(body) {
 
 // Returns a refusal of the API, with the message it gives the person who asked.
 function refused(status, message) {
-  return { status, body: { err: { msg: message } } };
+  return { status, body: { err: { code: "Err", msg: message } } };
 }
 
 // Returns the answers of a vault that runs, with these ones added or replaced. A key is "GET status" or
@@ -40,8 +40,8 @@ function refused(status, message) {
 function running(changes = {}) {
   return {
     "GET status": ok(STATUS),
-    "POST list": (body) => ok(LISTS[body.folder] || EMPTY),
-    "POST describe": (body) => (DESCRIBED[body.path] ? ok(DESCRIBED[body.path]) : refused(404, "the secret does not exist")),
+    "POST list": ok({ secrets: SECRETS, truncated: false }),
+    "POST describe": (body) => (DESCRIBED[body.name] ? ok(DESCRIBED[body.name]) : refused(404, "the secret does not exist")),
     "POST tickets": ok({ ticket: TICKET, expires: "2026-12-25T10:01:00Z" }),
     "POST delete": ok({ deleted: true }),
     ...changes,
@@ -81,7 +81,7 @@ async function flush() {
 }
 
 // Opens the secrets page at an address on a vault with these answers. Returns what is drawn, the fetch of
-// the vault, the state of the kit, its errors, and the window the frame of the page stands for.
+// the vault, the state of the kit, its errors, the clipboard texts, and the window the frame stands for.
 async function openSecrets(at, answers = running()) {
   restore();
   listeners.length = 0;
@@ -89,7 +89,8 @@ async function openSecrets(at, answers = running()) {
   globalThis.removeEventListener = (type, listener) => { const place = listeners.indexOf(listener); if (place !== -1) listeners.splice(place, 1); };
   const copied = [];
   Object.defineProperty(globalThis, "navigator", { configurable: true, value: { clipboard: { writeText: (text) => Promise.resolve(copied.push(text)) } } });
-  const frameWindow = { name: "the frame of the page" };
+  const posted = [];
+  const frameWindow = { name: "the frame of the page", postMessage: (message, target) => posted.push({ message, target }) };
   const server = vault(answers);
   const { state, errors } = load({ nas: server });
   const element = ORIGINAL.createElement(Router, { at }, ORIGINAL.createElement(Drive, { items: STOCK }));
@@ -98,7 +99,7 @@ async function openSecrets(at, answers = running()) {
     renderer = TestRenderer.create(element, { createNodeMock: (node) => (node.type === "iframe" ? { contentWindow: frameWindow } : null) });
   });
   await flush();
-  return { renderer, server, state, errors, frameWindow, copied };
+  return { renderer, server, state, errors, frameWindow, copied, posted };
 }
 
 // Presses a drawn node, and waits for what follows.
@@ -119,6 +120,17 @@ async function message(event) {
   await flush();
 }
 
+// Returns the text drawn below a node.
+function text(node) {
+  const parts = [];
+  (function walk(instance) {
+    for (const child of instance.children) {
+      if (typeof child === "string") { if (child) parts.push(child); } else walk(child);
+    }
+  })(node);
+  return parts.join(" ");
+}
+
 // Returns the drawn nodes with this tag and this text, or this aria-label.
 function find(renderer, tag, name) {
   return renderer.root.findAll((node) => node.type === tag && (text(node) === name || node.props["aria-label"] === name));
@@ -131,17 +143,6 @@ function one(renderer, tag, name) {
   return found[0];
 }
 
-// Returns the text drawn below a node.
-function text(node) {
-  const parts = [];
-  (function walk(instance) {
-    for (const child of instance.children) {
-      if (typeof child === "string") { if (child) parts.push(child); } else walk(child);
-    }
-  })(node);
-  return parts.join(" ");
-}
-
 // Returns the one link of the page with this text.
 function link(renderer, name) {
   const found = renderer.root.findAll((node) => node.type === "a" && text(node) === name);
@@ -149,10 +150,17 @@ function link(renderer, name) {
   return found[0];
 }
 
-// Returns the row of the table of the page with this name: "api-key" or "k8s/" for a folder.
-function rowOf(renderer, path) {
-  const found = renderer.root.findAll((node) => node.type === "div" && node.props.role === "row" && node.props["data-path"] === path);
-  if (found.length !== 1) throw new Error("expected one row at " + path + ", found " + found.length);
+// Returns the button with this text inside a drawn node.
+function within(node, tag, label) {
+  const found = node.findAll((child) => child.type === tag && text(child) === label);
+  if (found.length !== 1) throw new Error("expected one <" + tag + "> named " + label + " inside, found " + found.length);
+  return found[0];
+}
+
+// Returns the row of the table of the page with this name.
+function rowOf(renderer, name) {
+  const found = renderer.root.findAll((node) => node.type === "div" && node.props.role === "row" && node.props["data-name"] === name);
+  if (found.length !== 1) throw new Error("expected one row " + name + ", found " + found.length);
   return found[0];
 }
 
@@ -165,5 +173,5 @@ function frames(renderer) {
 const VALUE_MARKER = "MARKER-VALUE-7f3a";
 
 module.exports = {
-  STATUS, LISTS, DESCRIBED, TICKET, VALUE_MARKER, BASE, ok, refused, running, vault, openSecrets, flush, press, type, message, one, find, text, link, rowOf, frames,
+  STATUS, SECRETS, DESCRIBED, TICKET, VALUE_MARKER, BASE, ok, refused, running, vault, openSecrets, flush, press, type, message, one, find, text, link, within, rowOf, frames,
 };

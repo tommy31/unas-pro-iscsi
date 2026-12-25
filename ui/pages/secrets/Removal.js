@@ -1,35 +1,34 @@
 // Piece of the secrets page: the confirmation of a deletion. Its button waits five seconds, then deletes
-// each path once, one after the other, and stops at the first that fails.
-// Address: /drive/secrets/<folder>/…
+// each secret once, one after the other, and stops at the first that fails.
+// Address: /drive/secrets.
 // Screen of Drive it follows: the confirmation of the deletions of a shared drive (pages/s3/DeleteSelected.js).
 // Draws: a dialog with the question and what it deletes, "Cancel", and "Delete" in red, which counts down.
-// Writes: POST delete {path}, once per path. Never a value.
+// Writes: POST delete {name}, once per secret. Never a value.
 // Used by: pages/secrets/SecretsBrowser.js (the row menu, "Delete Secret", "Delete Selected").
 kit.define("pages/secrets/Removal", function (drive) {
   var React = drive.React;
   var create = drive.create;
   var parts = drive.use("pages/s3/DriveParts");
-  var paths = drive.use("pages/secrets/Paths");
   var api = drive.use("pages/secrets/SecretsApi");
   // How long the button that deletes waits before it can be pressed, in seconds.
   var WAIT = 5;
 
   // Writes the question of the dialog, for one secret or for several.
-  function titleOf(picks) {
-    return picks.length === 1 ? "Delete \"" + paths.nameOf(picks[0]) + "\"?" : "Delete the " + picks.length + " secrets checked?";
+  function titleOf(names) {
+    return names.length === 1 ? "Delete \"" + names[0] + "\"?" : "Delete the " + names.length + " secrets checked?";
   }
 
   // Writes what the dialog warns of: the secrets go with every version they hold.
-  function bodyOf(picks) {
-    if (picks.length === 1) return "It deletes the secret " + picks[0] + " and all its versions in the vault. This page cannot bring it back.";
-    return "It deletes " + picks.length + " secrets and all their versions in the vault. This page cannot bring them back.";
+  function bodyOf(names) {
+    if (names.length === 1) return "It deletes the secret " + names[0] + " and all its versions in the vault. This page cannot bring it back.";
+    return "It deletes " + names.length + " secrets and all their versions in the vault. This page cannot bring them back.";
   }
 
-  // Deletes each path once, then tells how it went: a failure names the number of secrets already gone.
+  // Deletes each name once, then tells how it went: a failure names the number of secrets already gone.
   function run(props) {
     var deleted = 0;
-    return props.picks.reduce(function (chain, path) {
-      return chain.then(function () { return api.send("POST", "delete", { path: path }); }).then(function () { deleted += 1; });
+    return props.picks.reduce(function (chain, name) {
+      return chain.then(function () { return api.send("POST", "delete", { name: name }); }).then(function () { deleted += 1; });
     }, Promise.resolve()).then(function () {
       props.onChanged({ type: "success", text: deleted + (deleted === 1 ? " secret deleted." : " secrets deleted.") });
     }, function (error) {
