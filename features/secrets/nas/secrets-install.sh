@@ -1,14 +1,15 @@
 #!/bin/bash
 # Install and start the optional secrets vault of the NAS: OpenBao, the Secrets API of the Drive page
 # (unas-secretsd) and its nginx rule. OpenBao is downloaded from its release page and checked against a pinned
-# SHA-256. The vault keeps its data in /persistent/unas-secrets and opens by itself at each start.
+# SHA-256. The vault keeps its data in the btrfs subvolume @secrets of the storage pool, and the key that opens
+# them in /persistent/unas-secrets: it opens by itself at each start, and the disks of the pool alone give no secret.
 # Usage: bash /persistent/unas-iscsi/secrets-install.sh
 # Requires the kit installed by install.sh, the files copied by deploy.sh (unas-secretsd included), and
 # Internet access from the NAS to github.com for the first run.
-# The first run creates the key that opens the vault, the vault itself, its "kv" mount, and the token of the
-# Secrets API. It writes the recovery key and the root token to init.json: move that file off the NAS.
+# The first run creates the subvolume, the key that opens the vault, the vault itself, its "kv" mount, and the
+# token of the Secrets API. It writes the recovery key and the root token to init.json: move that file off the NAS.
 # A later run keeps all of them, and restarts the two services.
-# Nothing is changed before every check has passed. Safe to run again, for example after a firmware update.
+# Nothing is created before every check has passed. Safe to run again, for example after a firmware update.
 set -euo pipefail
 
 BASE=/persistent/unas-iscsi
@@ -23,12 +24,16 @@ CONFIG=$SECRETS/bao.hcl
 INIT=$SECRETS/init.json
 # Token of the Secrets API. Reserved to the user of that service.
 TOKEN=$SECRETS/secretsd-token
-# Everything the vault user owns: the data, the key that opens them, the certificate and its key.
+# What the vault user owns on the persistent partition: the key that opens the data, the certificate and its key.
 VAULT=$SECRETS/vault
-DATA=$VAULT/data
 SEAL_KEY=$VAULT/unseal.key
 CERT=$VAULT/tls.crt
 KEY=$VAULT/tls.key
+# The data of the vault: a subvolume of the storage pool, next to the one Drive uses, mounted by a unit of its own.
+SUBVOLUME=@secrets
+STORE=/mnt/secrets
+DATA=$STORE/data
+MOUNT_UNIT=mnt-secrets.mount
 VAULT_UNIT=unas-bao.service
 API_UNIT=unas-secretsd.service
 NGINX_UNIT=unas-iscsi-nginx.service
@@ -57,11 +62,15 @@ TOKEN_PERIOD=87600h
 CERT_DAYS=3650
 # Seconds given to each service to answer after its start.
 START_TIMEOUT=30
+POOL_UUID=
+DRIVE_VOLUME=
+DEVICE=
 SECRETS_HOSTS=
 SECRETS_PORT=
 LISTEN_ADDRESS=
 SAN=
 WORK=
+TOP=
 
 # Print an informational line.
 log() { echo "unas-secrets: $*"; }
@@ -69,8 +78,15 @@ log() { echo "unas-secrets: $*"; }
 # Print an error with its remediation and stop.
 fail() { echo "unas-secrets: ERROR: $*" >&2; exit 1; }
 
-# Remove the download directory, whatever the way the script ends.
-cleanup() { [ -z "$WORK" ] || rm -rf -- "$WORK"; }
+# Remove the download directory and the temporary mount of the pool, whatever the way the script ends.
+cleanup() {
+    [ -z "$WORK" ] || rm -rf -- "$WORK"
+    [ -n "$TOP" ] || return 0
+    if mountpoint -q "$TOP"; then
+        umount "$TOP"
+    fi
+    rmdir "$TOP"
+}
 
 # Print the value of one setting, read without executing the settings file.
 setting() { sed -n "s/^$1=//p" "$SETTINGS" | tail -n 1; }
@@ -90,11 +106,15 @@ is_dns_name() {
     [[ "$1" =~ ^$label(\.$label)*$ && "$1" =~ [a-z] && ${#1} -le 253 ]]
 }
 
-# Read the settings of the HTTPS listener. They end up in the configuration of the vault and in a certificate:
-# only strict values pass. Without SECRETS_HOSTS the vault listens on the loopback only.
+# Read the pool and the settings of the HTTPS listener. They end up in a unit, in the configuration of the vault
+# and in a certificate: only strict values pass. Without SECRETS_HOSTS the vault listens on the loopback only.
 check_settings() {
     local host hosts
     [ -r "$SETTINGS" ] || fail "missing $SETTINGS; copy settings.env.example to settings.env, fill it in, then run deploy.sh"
+    POOL_UUID=$(setting POOL_UUID)
+    [[ "$POOL_UUID" =~ ^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$ ]] \
+        || fail "POOL_UUID in $SETTINGS is not a pool identifier; list them with: findmnt -rn -t btrfs -o TARGET | grep '^/volume/'"
+    DRIVE_VOLUME=/volume/$POOL_UUID
     SECRETS_HOSTS=$(setting SECRETS_HOSTS)
     [ -n "$SECRETS_HOSTS" ] || return 0
     [[ "$SECRETS_HOSTS" =~ ^[^,]+(,[^,]+)*$ ]] \
@@ -133,18 +153,32 @@ check_port_free() {
 # Tell whether the binary of the pinned OpenBao release is already in place.
 bao_installed() { [ -x "$BAO" ] && [[ "$("$BAO" version 2>/dev/null)" == "OpenBao v$BAO_VERSION "* ]]; }
 
-# Check what the installation needs on this NAS: the tools, the deployed files, the kit, room and free ports.
+# Find the device of the storage pool, through the volume Drive has mounted.
+check_storage() {
+    # The pool device is mounted a second time below, which is only safe once Drive has its volume:
+    # Ubiquiti's storage daemon mounts it only if the device is mounted nowhere.
+    mountpoint -q "$DRIVE_VOLUME" || fail "Drive volume $DRIVE_VOLUME is not mounted; check POOL_UUID, or fix the NAS storage first"
+    [ "$(findmnt -no FSTYPE "$DRIVE_VOLUME")" = btrfs ] || fail "$DRIVE_VOLUME is not btrfs; only btrfs pools are supported"
+    # The mount unit finds the pool by its file system identifier, which Drive also uses as the volume name.
+    [ "$(findmnt -no UUID "$DRIVE_VOLUME")" = "$POOL_UUID" ] \
+        || fail "the file system mounted on $DRIVE_VOLUME does not carry the identifier $POOL_UUID; this storage layout is not supported"
+    DEVICE=$(findmnt -nvo SOURCE "$DRIVE_VOLUME")
+    [ -b "$DEVICE" ] || fail "cannot find the block device of $DRIVE_VOLUME (got '$DEVICE')"
+}
+
+# Check what the installation needs on this NAS: the tools, the deployed files, the kit, the pool, room and free ports.
 check_system() {
     local tool name free
-    for tool in curl tar sha256sum openssl python3 useradd ss systemctl; do
+    for tool in curl tar sha256sum openssl python3 useradd ss systemctl btrfs findmnt mountpoint; do
         command -v "$tool" >/dev/null || fail "$tool not found; this NAS is not supported"
     done
     [ "$(uname -m)" = aarch64 ] || fail "this script installs the arm64 build of OpenBao; this machine is $(uname -m)"
-    for name in "units/$VAULT_UNIT" "units/$API_UNIT" ui/unas-secretsd; do
+    for name in "units/$MOUNT_UNIT" "units/$VAULT_UNIT" "units/$API_UNIT" ui/unas-secretsd; do
         [ -r "$BASE/$name" ] || fail "missing $BASE/$name; build unas-secretsd and copy the files again with deploy.sh (see features/secrets/README.md)"
     done
     # The nginx rule of the Secrets API is put in place by the unit of the kit, at each start of nginx.
     [ -e "$UNITDIR/$NGINX_UNIT" ] || fail "the kit is not installed; run: bash $BASE/install.sh, then run again"
+    check_storage
     if ! bao_installed; then
         free=$(df --output=avail -m /persistent | tail -n 1 | tr -d ' ') || fail "cannot read the free space of /persistent"
         [ "$free" -ge "$DOWNLOAD_SPACE" ] || fail "/persistent has $free MB free; the download of OpenBao needs $DOWNLOAD_SPACE MB"
@@ -165,13 +199,9 @@ certificate_covers() {
     [[ "$match" == *"does match certificate"* ]]
 }
 
-# Check what an earlier run left. Nothing of it is replaced silently: the key opens the data, the token is the
-# one the vault knows, and every client holds a copy of the certificate.
-check_state() {
+# Check the certificate an earlier run left. It is never replaced silently: every client holds a copy of it.
+check_certificate() {
     local host
-    if [ -n "$(ls -A "$DATA" 2>/dev/null)" ]; then
-        [ -s "$SEAL_KEY" ] || fail "$DATA holds a vault and $SEAL_KEY is missing; the vault cannot be opened without that key: put it back from your copy"
-    fi
     if [ -n "$LISTEN_ADDRESS" ] && { [ -e "$CERT" ] || [ -e "$KEY" ]; }; then
         [ -e "$CERT" ] && [ -e "$KEY" ] \
             || fail "only one of $CERT and $KEY exists; remove it and run again: a new certificate is then created, to copy to every client"
@@ -254,17 +284,54 @@ CONFIG
     } | install -m 0644 /dev/stdin "$CONFIG"
 }
 
-# Create the directories and every file the services need, binaries included. What exists is kept.
-install_files() {
+# Create the users and put the two programs in place.
+install_programs() {
     install -d -m 0755 "$SECRETS" "$BIN"
     ensure_user "$VAULT_USER"
     ensure_user "$API_USER"
     install_bao
     install -m 0755 "$BASE/ui/unas-secretsd" "$SECRETSD.new"
     mv -f "$SECRETSD.new" "$SECRETSD"
+}
+
+# Create the subvolume of the data in the pool, unless it exists. Copy-on-write stays on: btrfs then checks
+# and repairs the data of the vault like those of Drive.
+create_subvolume() {
+    TOP=$(mktemp -d /run/unas-secrets-top.XXXXXX)
+    mount -o subvolid=5 "$DEVICE" "$TOP"
+    if [ ! -d "$TOP/$SUBVOLUME" ]; then
+        btrfs subvolume create "$TOP/$SUBVOLUME" >/dev/null
+        log "subvolume $SUBVOLUME created in the pool"
+    fi
+    umount "$TOP"
+    rmdir "$TOP"
+    TOP=
+}
+
+# Mount the data of the vault through their unit, written from its template for the pool of this NAS.
+mount_storage() {
+    mountpoint -q "$STORE" || create_subvolume
+    sed "s/@POOL_UUID@/$POOL_UUID/g" "$BASE/units/$MOUNT_UNIT" | install -m 0644 /dev/stdin "$UNITDIR/$MOUNT_UNIT"
+    systemctl daemon-reload
+    if ! mountpoint -q "$STORE"; then
+        systemctl start "$MOUNT_UNIT" || fail "cannot mount the subvolume $SUBVOLUME on $STORE; check: systemctl status $MOUNT_UNIT"
+    fi
+    mountpoint -q "$STORE" || fail "$STORE is not mounted; check: systemctl status $MOUNT_UNIT"
+    install -d -m 0700 "$DATA"
+}
+
+# Stop when the pool holds a vault whose key is not here. A new key must never be drawn then: it would not
+# open the data.
+check_key() {
+    [ -n "$(ls -A "$DATA")" ] || return 0
+    [ -s "$SEAL_KEY" ] || fail "the subvolume $SUBVOLUME holds a vault and $SEAL_KEY is missing; the vault cannot be opened without that key: put it back from your copy (owner $VAULT_USER, mode 600), then run again"
+}
+
+# Create the key of the vault, its certificate and its configuration. What exists is kept.
+install_vault_files() {
     # Every file created below is reserved to its owner.
     umask 077
-    install -d -m 0700 "$VAULT" "$DATA"
+    install -d -m 0700 "$VAULT"
     if [ ! -e "$SEAL_KEY" ]; then
         openssl rand -out "$SEAL_KEY" 32 || fail "openssl could not draw the key of the vault"
         log "key of the vault created: $SEAL_KEY"
@@ -274,7 +341,7 @@ install_files() {
     fi
     write_config
     # A firmware update may give the user another number: the files follow the name.
-    chown -R "$VAULT_USER:$VAULT_USER" "$VAULT"
+    chown -R "$VAULT_USER:$VAULT_USER" "$VAULT" "$DATA"
 }
 
 # Copy the two units to systemd and make them start at boot.
@@ -364,10 +431,13 @@ main() {
     [ "$(id -u)" -eq 0 ] || fail "must run as root"
     check_settings
     check_system
-    check_state
+    check_certificate
     trap cleanup EXIT
 
-    install_files
+    install_programs
+    mount_storage
+    check_key
+    install_vault_files
     install_units
     systemctl restart "$VAULT_UNIT"
     wait_for "$BAO_ADDR/v1/sys/seal-status" "$VAULT_UNIT"
@@ -381,7 +451,7 @@ main() {
     apply_nginx_rule
     log "vault and Secrets API started; reload Drive and open its Secrets page"
     [ ! -e "$INIT" ] || log "move $INIT to a safe place off the NAS: it holds the recovery key and the root token of the vault"
-    log "back up $SEAL_KEY with the data of the vault: without it the data cannot be opened"
+    log "keep a copy of $SEAL_KEY off the NAS: without it the data of the vault cannot be opened"
     [ -z "$LISTEN_ADDRESS" ] || log "the clients reach the vault at https://$LISTEN_ADDRESS:$SECRETS_PORT with the certificate $CERT"
 }
 
