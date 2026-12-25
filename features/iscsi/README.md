@@ -7,7 +7,7 @@ LUNs and Host Groups on a UNAS Pro, managed from the iSCSI screens of UniFi Driv
 ## What it does
 
 - Makes Drive show the iSCSI screens it already ships, and answers them with LIO, the iSCSI target of Linux.
-- Adds a panel beside the editors of Drive: CHAP for a Host Group, snapshots for a LUN.
+- Adds to the screens of Drive, with its own components: CHAP in the editor of a Host Group, snapshots in the panel of a LUN, iSCSI figures on the dashboard.
 
 | In Drive | On the NAS |
 |---|---|
@@ -23,18 +23,20 @@ Record Size and Compression are ZFS settings: they are ignored.
 
 **LUNs and Host Groups.** In Drive, open iSCSI. Create a Host Group with the IQN of each host, then a LUN mapped to it. Port 3260 opens with the first Host Group.
 
-**CHAP.** Open a Host Group. In the panel, tick "Require CHAP from every host", give a user name (1 to 63 characters) and a secret (12 to 32), then "Apply". Every host of the group uses the same credentials. Hosts that are connected stay connected and present them at their next login.
+**CHAP.** Open a Host Group. Open its field "CHAP Authentication", choose "Required", give a user name (1 to 63 characters) and a secret (12 to 32), then save. Every host of the group uses the same credentials. Hosts that are connected stay connected and present them at their next login.
 
-**Snapshots.** Open a LUN. In the panel:
+**Identifier.** The panel of a LUN starts with its "ID" and a copy button. A Kubernetes volume names its LUN by this identifier.
 
-- "Take snapshot" keeps the state of the LUN at that instant. No data is copied: it is immediate and takes no space at first.
+**Snapshots.** Open a LUN. Its panel has two more cards, "Snapshots" and "Snapshot List":
+
+- "Take Snapshot" keeps the state of the LUN at that instant. No data is copied: it is immediate and takes no space at first.
 - "Restore" creates a new LUN from a snapshot. The original is not touched.
-- "Take snapshots on a schedule" takes one every hour, day or week, on the clock of the NAS, and keeps the last 1 to 100. A snapshot taken by hand is never deleted by a schedule.
-- "Space taken by these snapshots" is what deleting them would free.
+- "Schedule" takes one every hour, day or week, on the clock of the NAS, and keeps the last 1 to 100. A snapshot taken by hand is never deleted by a schedule.
+- "Space Used" is what deleting the snapshots of the LUN would free.
 
-![The panel added beside the LUN editor of Drive: CHAP of the Host Group, snapshots with their space, and their schedule](../../docs/images/drive-lun-extension.png)
+**Dashboard.** The dashboard of Drive shows the hosts connected out of those expected, the iSCSI read and write throughput of the last 10 minutes, and the space of the LUNs and of their snapshots.
 
-**Panel missing after the installation?** The browser still holds the script of Drive it cached before. Empty its cache once, or open a private window. Still missing: `cat /run/unas-iscsi-nginx.state` on the NAS must say `extension active` (see [After an update of Drive](../../docs/installation.md#after-an-update-of-drive)).
+**Something missing after the installation?** `cat /run/unas-iscsi-nginx.state` on the NAS must say `extension active` (see [After an update of Drive](../../docs/installation.md#after-an-update-of-drive)). In the browser, `console.table(unasProKit.files)` gives the state of each addition (see [Drive interface override](../../docs/drive-ui.md)).
 
 ## Warnings and recommendations
 
@@ -58,8 +60,9 @@ Limits:
 - The name, size, provisioning type and Sync of a LUN are fixed when it is created. A LUN cannot be returned to a snapshot in place.
 - One btrfs pool. Pool operations in Drive (eject, RAID change) while iSCSI runs are not supported.
 - One schedule per LUN. A scheduled snapshot that fails is tried again at the next instant of the schedule only.
-- After an update of Drive, the iSCSI menu or the panel may disappear when the new version is not supported. The targets keep serving.
-- The panels need the addition module of nginx and the manifest of Drive, which names its main script. Without one of them the panels are absent and the iSCSI screens stay.
+- After an update of Drive, the iSCSI menu or what the kit adds to its screens may disappear when the new version is not supported. The targets keep serving.
+- The additions need the addition module of nginx and the manifest of Drive, which names its main script. Without one of them they are absent and the iSCSI screens stay.
+- The dashboard figures are kept in memory: the throughput starts again from nothing when the service restarts.
 - Known issue: Drive cuts long Host Group names in the LUN panel.
 
 ## Reference
@@ -75,7 +78,7 @@ API, under `/proxy/drive/api/v2/iscsi/`. Every call needs the UniFi OS session; 
 | `ext/luns/{id}/snapshots/{snapshot}/restore` | `POST` | `{"name", "hostGroupIds"}` |
 | `ext/luns/{id}/snapshot-schedule` | `GET`, `PATCH` | `{"enabled", "frequency", "weekday", "hour", "minute", "keep"}` |
 | `ext/luns/{id}/snapshot-usage` | `GET` | |
-| `ext/drive.js` | `GET` | the script of the panel |
+| `ext/metrics` | `GET` | |
 
 Tests, in disposable containers, from the root of the repository:
 
