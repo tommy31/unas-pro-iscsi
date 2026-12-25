@@ -77,6 +77,9 @@
   var closeDialog = null;
   // The upload that runs, if any.
   var transfer = null;
+  // The tree of the bucket shown: the levels read (lists), the folders open, the rows checked (picked, by path),
+  // the row that holds the focus, and the folder the address last revealed.
+  var tree = null;
   // What the page knows and shows: the state last read, the text searched, the groups that are folded, the panel.
   // usage holds the size of the buckets already measured, by name, until they change or the user refreshes.
   var state = { status: null, buckets: [], failure: "", search: "", folded: {}, panel: false, usage: {} };
@@ -85,7 +88,11 @@
     search: { size: 16, shapes: ["M7 12.5a5.5 5.5 0 1 0 0-11 5.5 5.5 0 0 0 0 11Z", "m11 11 3.5 3.5"] },
     plus: { size: 20, shapes: ["M10 17.5a7.5 7.5 0 1 0 0-15 7.5 7.5 0 0 0 0 15Z", "M10 6.5v7M6.5 10h7"] },
     chevron: { size: 20, shapes: ["m5.5 12 4.5-4.5 4.5 4.5"] },
-    folder: { size: 16, shapes: ["M1.5 4a1 1 0 0 1 1-1h3.3l1.4 1.5h6.3a1 1 0 0 1 1 1V12a1 1 0 0 1-1 1h-11a1 1 0 0 1-1-1V4Z"] },
+    // The folder, the plus, the minus and the check of Drive's tree (FolderIcon, AddSecondaryIcon, MinusSecondaryIcon, CheckIcon, outline).
+    folder: { size: 20, filled: true, shapes: ["M2 5a1 1 0 0 1 1-1h2.604a1 1 0 0 1 .72.305l.658.682H15a1 1 0 0 1 1 1V6H4.115c-.522 0-.973.362-1.086.871L2 11.5V5Zm2.802 2a1 1 0 0 0-.976.783l-1.556 7A1 1 0 0 0 3.247 16h11.95a1 1 0 0 0 .977-.783l1.556-7A1 1 0 0 0 16.753 7H4.803Z"] },
+    add: { size: 20, filled: true, shapes: ["M10.5 10.5v3c0 .28-.22.5-.5.5s-.5-.22-.5-.5v-3h-3c-.28 0-.5-.22-.5-.5s.22-.5.5-.5h3v-3c0-.28.22-.5.5-.5s.5.22.5.5v3h3c.28 0 .5.22.5.5s-.22.5-.5.5h-3Z"] },
+    minus: { size: 20, filled: true, shapes: ["M13.5 9.5h-7a.5.5 0 0 0 0 1h7a.5.5 0 0 0 0-1Z"] },
+    check: { size: 20, filled: true, shapes: ["M8.575 12.318 6.279 9.612a.724.724 0 0 0-1.104.937l2.07 2.441.07.08.499.587a1 1 0 0 0 1.525 0l5.486-6.466a.724.724 0 0 0-1.103-.937l-5.147 6.064Z"] },
     file: { size: 16, shapes: ["M4 1.5h5.5L13 5v8.5a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-11a1 1 0 0 1 1-1Z", "M9.5 1.5V5H13"] },
     // The copy icon of Drive (CopyIcon, outline).
     copy: { size: 20, filled: true, shapes: ["M6.5 4H16v9.5a.5.5 0 0 0 1 0V4a1 1 0 0 0-1-1H6.5a.5.5 0 0 0 0 1ZM4 6h10v10H4V6ZM3 6a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V6Z"] },
@@ -770,6 +777,7 @@
   // Reads the state again and forgets the sizes measured, then draws what the address names now.
   function reload() {
     state.usage = {};
+    treeForget();
     return loadState().then(function () {
       var where = view ? parsePath(window.location.pathname) : null;
       if (where) {
@@ -778,8 +786,12 @@
     });
   }
 
-  // Shows only the rows of the table whose name holds the text of the search field.
+  // Shows what the search field asks: the tree is drawn again with its matching rows, or the table of the buckets is filtered.
   function applySearch() {
+    if (view.tree && view.tree.isConnected) {
+      drawTree(view.where);
+      return;
+    }
     var wanted = state.search.trim().toLowerCase();
     Array.prototype.forEach.call(view.main.querySelectorAll("tbody tr[data-name]"), function (row) {
       row.hidden = row.getAttribute("data-name").toLowerCase().indexOf(wanted) < 0;
@@ -998,6 +1010,7 @@
     var main = view.main;
     var status = state.status;
     view.drawing += 1;
+    view.where = where;
     drawSide(where);
     drawPanel();
     main.textContent = "";
@@ -1101,32 +1114,42 @@
   }
 
   // Draws the content of a bucket or of one of its folders: its path and the
-  // actions on it, the card of the bucket at the top right, then the table of
-  // its folders and objects.
+  // actions on it, the card of the bucket at the top right, then the tree of
+  // its folders and objects, where the folders the address names are open.
   function drawBrowser(main, where) {
     var drawing = view.drawing;
-    var listing = { folders: [], objects: [], next: "" };
     var bar = block("div", "tools");
     var upload = button("Upload");
     var folder = button("New Folder");
     var refresh = button("Refresh");
     var remove = button(where.prefix ? "Delete Folder" : "Delete Bucket", true);
+    var picked = button("Delete Selected", true);
     var picker = document.createElement("input");
     var summary = block("div", "summary", where.prefix ? "Measuring\u2026" : "");
-    var more = button("Load More");
     var head = block("div", "head");
     var lead = block("div", "grow");
     var measured = measureBucket(where.bucket);
     // What the folder shown holds. For the bucket itself the card says it.
     var counted = where.prefix ? call("GET", bucketPath(where.bucket) + "/usage?prefix=" + encodeURIComponent(where.prefix)) : measured;
+    treeFor(where.bucket);
+    if (tree.revealed !== where.prefix) {
+      treeReveal(where);
+    }
+    view.tree = block("ul", "tree");
+    view.tree.setAttribute("role", "tree");
+    view.tree.setAttribute("aria-multiselectable", "true");
+    view.tree.setAttribute("aria-label", where.bucket);
+    view.tree.addEventListener("keydown", treeKey);
+    view.tree.addEventListener("focusin", treeFocused);
+    view.picks = picked;
     picker.type = "file";
     picker.name = "unas-s3-files";
     picker.multiple = true;
     picker.hidden = true;
     upload.disabled = transfer !== null;
     remove.disabled = true;
-    more.hidden = true;
-    [breadcrumb(where), upload, folder, refresh, remove, picker].forEach(function (node) {
+    picked.disabled = true;
+    [breadcrumb(where), upload, folder, refresh, remove, picked, picker].forEach(function (node) {
       bar.appendChild(node);
     });
     lead.appendChild(bar);
@@ -1134,35 +1157,9 @@
     head.appendChild(lead);
     head.appendChild(bucketCard(where, measured));
     main.appendChild(head);
-    var body = table(main, [["", 0], ["Name", 5], ["Size", 2], ["Last Modified", 3]]);
-    main.appendChild(block("div", "links pad more")).appendChild(more);
-
-    // Reads one more page of the folder and shows what is known of it.
-    function loadMore() {
-      var path = bucketPath(where.bucket) + "/objects?prefix=" + encodeURIComponent(where.prefix) +
-        (listing.next ? "&token=" + encodeURIComponent(listing.next) : "");
-      more.disabled = true;
-      call("GET", path).then(function (page) {
-        if (!view || view.drawing !== drawing) {
-          return;
-        }
-        // rclone names the folders again on every page: each one is shown once.
-        page.folders.forEach(function (name) {
-          if (listing.folders.indexOf(name) < 0) {
-            listing.folders.push(name);
-          }
-        });
-        listing.objects = listing.objects.concat(page.objects);
-        listing.next = page.next;
-        fillRows(body, where, listing);
-        more.disabled = false;
-        more.hidden = !page.next;
-      }).catch(function (error) {
-        if (view && view.drawing === drawing) {
-          report(BAD, "Cannot list this folder: " + error.message);
-        }
-      });
-    }
+    main.appendChild(view.tree);
+    drawTree(where);
+    treeEnsure(where);
 
     refresh.addEventListener("click", reload);
     folder.addEventListener("click", function () {
@@ -1176,8 +1173,9 @@
       upload.disabled = picker.files.length > 0;
       uploadFiles(where, Array.prototype.slice.call(picker.files));
     });
-    more.addEventListener("click", loadMore);
-    loadMore();
+    picked.addEventListener("click", function () {
+      removeChecked(where);
+    });
     counted.then(function (usage) {
       if (!view || view.drawing !== drawing) {
         return;
@@ -1195,41 +1193,641 @@
     });
   }
 
-  // Fills the table of a folder: its folders first, then its objects. The
-  // actions on an object show at the end of its row while the pointer is on it.
-  function fillRows(body, where, listing) {
-    body.textContent = "";
-    listing.folders.forEach(function (prefix) {
-      var name = prefix.slice(where.prefix.length, -1);
-      var cells = addRow(body, name, pathFor(where.bucket, prefix), ["", name, "-", "-"]);
-      cells[0].appendChild(icon("folder"));
-      cells[1].title = name;
-    });
-    listing.objects.forEach(function (object) {
-      var name = object.key.slice(where.prefix.length);
-      var cells = addRow(body, name, "", ["", name, formatBytes(object.size), new Date(object.modified).toLocaleString()]);
-      var actions = block("div", "actions");
-      var download = block("a", "link", "Download");
-      var remove = button("Delete", true);
-      cells[0].appendChild(icon("file"));
-      cells[1].title = name;
-      download.href = API + bucketPath(where.bucket) + "/object?key=" + encodeURIComponent(object.key);
-      download.setAttribute("download", "");
-      remove.setAttribute("aria-label", "Delete " + object.key);
-      remove.addEventListener("click", function () {
-        removeObject(where, object);
-      });
-      actions.appendChild(download);
-      actions.appendChild(remove);
-      cells[3].className = "unas-s3-last";
-      cells[3].appendChild(actions);
-    });
-    if (!listing.folders.length && !listing.objects.length) {
-      var empty = addRow(body, "", "", ["Nothing here. In S3 a folder exists only while it holds an object: upload one to create it."])[0];
-      empty.colSpan = 4;
-      empty.className = "unas-s3-empty";
+  // Starts the tree of a bucket: only the bucket is open and nothing is checked. The tree of another bucket is dropped.
+  function treeFor(bucket) {
+    if (!tree || tree.bucket !== bucket) {
+      tree = { bucket: bucket, lists: {}, open: { "": true }, picked: {}, focus: "", revealed: undefined };
     }
-    applySearch();
+  }
+
+  // Forgets the levels read and the rows checked: the next draw reads them again.
+  function treeForget() {
+    if (tree) {
+      tree.lists = {};
+      tree.picked = {};
+    }
+  }
+
+  // Opens the bucket and each folder down to the folder of the address, once for each address shown.
+  function treeReveal(where) {
+    var prefix = "";
+    tree.open[""] = true;
+    where.prefix.split("/").filter(Boolean).forEach(function (name) {
+      prefix += name + "/";
+      tree.open[prefix] = true;
+    });
+    tree.revealed = where.prefix;
+  }
+
+  // Says whether a path of the tree is a folder: the bucket, or a prefix that ends with a slash.
+  function isFolder(path) {
+    return path === "" || path.charAt(path.length - 1) === "/";
+  }
+
+  // Returns the prefix of the folder above a path, or null above the bucket.
+  function parentOf(path) {
+    return path === "" ? null : path.slice(0, path.lastIndexOf("/", path.length - 2) + 1);
+  }
+
+  // Says whether a row is checked by its own check or by a checked row above it.
+  function treeChecked(path) {
+    return Object.keys(tree.picked).some(function (pick) {
+      return path.indexOf(pick) === 0;
+    });
+  }
+
+  // Says whether a folder is not checked but holds a checked row below it: its box shows a dash.
+  function treeMixed(path) {
+    return !treeChecked(path) && Object.keys(tree.picked).some(function (pick) {
+      return pick.indexOf(path) === 0;
+    });
+  }
+
+  // Reads the next page of a level of the tree, then draws the tree when it is still the one shown.
+  function treeLoad(where, prefix) {
+    var mine = tree;
+    var list = tree.lists[prefix] || (tree.lists[prefix] = { folders: [], objects: [], next: "", pending: false, failed: "" });
+    var token = list.next ? "&token=" + encodeURIComponent(list.next) : "";
+    list.pending = true;
+    list.failed = "";
+    return call("GET", bucketPath(where.bucket) + "/objects?prefix=" + encodeURIComponent(prefix) + token).then(function (page) {
+      if (tree === mine) {
+        page.folders.forEach(function (name) {
+          if (list.folders.indexOf(name) < 0) {
+            list.folders.push(name);
+          }
+        });
+        list.objects = list.objects.concat(page.objects.filter(function (object) {
+          return object.key !== prefix;
+        }));
+        list.next = page.next;
+      }
+    }, function (error) {
+      if (tree === mine) {
+        list.failed = error.message;
+        report(BAD, "Cannot list this folder: " + error.message);
+      }
+    }).then(function () {
+      list.pending = false;
+      if (tree === mine && view && view.tree && view.tree.isConnected) {
+        drawTree(where);
+      }
+    });
+  }
+
+  // Reads, one level after the other, the open folders whose level is not read yet, drawing the tree after each.
+  function treeEnsure(where) {
+    var missing = Object.keys(tree.open).filter(function (prefix) {
+      return tree.open[prefix] && !tree.lists[prefix];
+    }).sort(function (a, b) {
+      return a.length - b.length;
+    });
+    if (missing.length && view) {
+      treeLoad(where, missing[0]).then(function () {
+        treeEnsure(where);
+      });
+    }
+  }
+
+  // Opens or closes a folder of the tree, reads the level it opens, and keeps the focus on the folder.
+  function treeSetOpen(where, path, open) {
+    tree.open[path] = open;
+    tree.focus = path;
+    drawTree(where);
+    treeEnsure(where);
+  }
+
+  // Checks a row and the rows below it with it. A folder is opened, so that the rows of its level show checked.
+  function treeCheck(path) {
+    Object.keys(tree.picked).forEach(function (pick) {
+      if (pick.indexOf(path) === 0) {
+        delete tree.picked[pick];
+      }
+    });
+    tree.picked[path] = true;
+    if (isFolder(path)) {
+      tree.open[path] = true;
+    }
+  }
+
+  // Unchecks a row that a checked row above it holds: that row gives way to the rows beside the path to this one.
+  // Returns false, and changes nothing, when a level of that path is not read.
+  function treeUncheck(path) {
+    var above = Object.keys(tree.picked).filter(function (pick) {
+      return path.indexOf(pick) === 0;
+    })[0];
+    var steps = [];
+    for (var cur = path; cur !== above; cur = parentOf(cur)) {
+      if (!tree.lists[parentOf(cur)]) {
+        report(BAD, "This folder is not read yet: refresh the page and check again.");
+        return false;
+      }
+      steps.push({ path: cur, list: tree.lists[parentOf(cur)] });
+    }
+    delete tree.picked[above];
+    steps.forEach(function (step) {
+      step.list.folders.concat(step.list.objects.map(function (object) {
+        return object.key;
+      })).forEach(function (sibling) {
+        if (sibling !== step.path) {
+          tree.picked[sibling] = true;
+        }
+      });
+    });
+    return true;
+  }
+
+  // Checks a row that is not checked, or unchecks one that is, then draws the tree again.
+  function treeToggle(where, path) {
+    tree.focus = path;
+    if (!treeChecked(path)) {
+      treeCheck(path);
+    } else if (!treeUncheck(path)) {
+      return;
+    }
+    drawTree(where);
+    treeEnsure(where);
+  }
+
+  // Returns the object of the tree with this key, as it was read.
+  function treeObject(key) {
+    return tree.lists[parentOf(key)].objects.filter(function (object) {
+      return object.key === key;
+    })[0];
+  }
+
+  // Lists the rows of the tree from the bucket down: the bucket, then the rows of its level when it is open.
+  function treeRows(where) {
+    var rows = [{ kind: "bucket", path: "", name: where.bucket, level: 1, open: Boolean(tree.open[""]) }];
+    if (tree.open[""]) {
+      addLevel(rows, "", 2);
+    }
+    return rows;
+  }
+
+  // Adds the rows of a folder's level below it: its folders, each followed by its rows when it is open, then its objects,
+  // then the rows that tell the state of the level (loading, a failure, the next page, or that it is empty).
+  function addLevel(rows, prefix, level) {
+    var list = tree.lists[prefix];
+    if (!list || (list.pending && !list.folders.length && !list.objects.length)) {
+      rows.push({ kind: "note", text: "Loading\u2026", level: level });
+      return;
+    }
+    list.folders.forEach(function (folder) {
+      rows.push({ kind: "folder", path: folder, name: folder.slice(prefix.length, -1), level: level, open: Boolean(tree.open[folder]) });
+      if (tree.open[folder]) {
+        addLevel(rows, folder, level + 1);
+      }
+    });
+    list.objects.forEach(function (object) {
+      rows.push({ kind: "object", path: object.key, name: object.key.slice(prefix.length), size: object.size, modified: object.modified, level: level });
+    });
+    if (list.failed) {
+      rows.push({ kind: "note", text: "Cannot list this folder: " + list.failed, bad: true, level: level });
+    }
+    if (list.next) {
+      rows.push({ kind: "more", prefix: prefix, pending: list.pending, level: level });
+    } else if (!list.folders.length && !list.objects.length && !list.failed) {
+      rows.push({ kind: "note", text: "Nothing here. In S3 a folder exists only while it holds an object: upload one to create it.", level: level });
+    }
+  }
+
+  // Keeps the rows whose name holds the text searched, and the folders above them. With no text every row is kept.
+  function filterRows(rows, wanted) {
+    if (!wanted) {
+      return rows;
+    }
+    var ancestors = [];
+    var keep = rows.map(function () {
+      return false;
+    });
+    rows.forEach(function (row, index) {
+      ancestors[row.level] = index;
+      if (row.name !== undefined && row.name.toLowerCase().indexOf(wanted) >= 0) {
+        keep[index] = true;
+        for (var level = 1; level < row.level; level++) {
+          keep[ancestors[level]] = true;
+        }
+      }
+    });
+    return rows.filter(function (row, index) {
+      return keep[index];
+    });
+  }
+
+  // Works out, for each row, its place among its siblings and the row of each folder above it, which the guides of the tree need.
+  function layoutRows(rows) {
+    var groups = [];
+    var ancestors = [];
+    rows.forEach(function (row, index) {
+      groups.length = row.level + 1;
+      groups[row.level] = groups[row.level] || [];
+      groups[row.level].push(index);
+      row.group = groups[row.level];
+      row.pos = row.group.length;
+      row.anc = ancestors.slice();
+      ancestors[row.level] = index;
+    });
+  }
+
+  // Draws the rows of the tree from the levels read so far, with the focus, the check of each row and the count of the rows checked.
+  function drawTree(where) {
+    var ul = view.tree;
+    var hadFocus = ul.contains(document.activeElement);
+    var rows = filterRows(treeRows(where), state.search.trim().toLowerCase());
+    layoutRows(rows);
+    ul.textContent = "";
+    rows.forEach(function (row, index) {
+      ul.appendChild(treeNode(where, rows, index));
+    });
+    var items = treeItems();
+    var current = items.filter(function (item) {
+      return item.getAttribute("data-path") === tree.focus;
+    })[0] || items[0];
+    items.forEach(function (item) {
+      item.tabIndex = item === current ? 0 : -1;
+    });
+    if (current) {
+      tree.focus = current.getAttribute("data-path");
+      if (hadFocus) {
+        current.focus();
+      }
+    }
+    var count = Object.keys(tree.picked).length;
+    view.picks.disabled = count === 0;
+    view.picks.textContent = count ? "Delete " + count + " Selected" : "Delete Selected";
+  }
+
+  // Returns the rows of the tree that are items, in their order.
+  function treeItems() {
+    return Array.prototype.filter.call(view.tree.children, function (line) {
+      return line.getAttribute("role") === "treeitem";
+    });
+  }
+
+  // Creates a drawing of the guides of the tree: a path in a box of the given width, 32 pixels high.
+  function guide(width, d) {
+    var svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    var path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    svg.setAttribute("class", "unas-s3-guide");
+    svg.setAttribute("width", width);
+    svg.setAttribute("height", "32");
+    svg.setAttribute("viewBox", "0 0 " + width + " 32");
+    svg.setAttribute("aria-hidden", "true");
+    path.setAttribute("d", d);
+    svg.appendChild(path);
+    return svg;
+  }
+
+  // Creates the guide of an ancestor column of a row: the line of the folder above that ancestor goes on down while the ancestor has a row after it.
+  function guideOf(rows, index, level) {
+    var ancestor = rows[rows[index].anc[level]];
+    return ancestor.pos < ancestor.group.length ? guide(32, "M15.5 0v32") : slot(32);
+  }
+
+  // Creates the elbow of a row under its folder: a tee when a row follows it, a corner for the last row.
+  function elbowOf(row) {
+    return guide(32, row.pos < row.group.length ? "M15.5 0v32M8 16h16" : "M15.5 0v16h16.5");
+  }
+
+  // Creates a plain slot of the given width, in the height of a row.
+  function slot(width) {
+    var node = block("span", "slot");
+    node.style.width = width + "px";
+    return node;
+  }
+
+  // Creates the box that opens or closes a folder, with the plus or the minus of Drive.
+  function expanderOf(where, row) {
+    var node = block("span", "expander");
+    var box = block("span", "box");
+    box.setAttribute("aria-hidden", "true");
+    box.appendChild(icon(row.open ? "minus" : "add"));
+    node.appendChild(box);
+    node.addEventListener("click", function () {
+      treeSetOpen(where, row.path, !row.open);
+    });
+    return node;
+  }
+
+  // Creates the checkbox of a row: checked when the row or a row above it is checked, dashed when a row below it is.
+  function checkboxOf(where, row) {
+    var checked = treeChecked(row.path);
+    var mixed = treeMixed(row.path);
+    var box = block("label", "cb" + (checked ? " on" : ""));
+    var input = document.createElement("input");
+    input.type = "checkbox";
+    input.tabIndex = -1;
+    input.checked = checked;
+    input.indeterminate = mixed;
+    input.setAttribute("aria-checked", mixed ? "mixed" : String(checked));
+    input.setAttribute("aria-label", "Select " + row.name);
+    input.addEventListener("change", function () {
+      treeToggle(where, row.path);
+    });
+    box.appendChild(input);
+    if (checked || mixed) {
+      var mark = block("span", "mark");
+      mark.appendChild(icon(checked ? "check" : "minus"));
+      box.appendChild(mark);
+    }
+    return box;
+  }
+
+  // Creates the icon of a row: a bucket or a folder, or a file for an object.
+  function iconOf(row) {
+    var holder = block("span", row.kind === "object" ? "tico file" : "tico");
+    holder.appendChild(icon(row.kind === "object" ? "file" : row.kind === "folder" ? "folder" : "bucket"));
+    return holder;
+  }
+
+  // Creates the name of a row: a bucket or a folder is pressed to open its address; an object is only shown.
+  function nameOf(where, row) {
+    var name = block("span", "tname", row.name);
+    name.title = row.name;
+    if (row.kind !== "object") {
+      name.addEventListener("click", function () {
+        var address = pathFor(where.bucket, row.path);
+        if (window.location.pathname !== address) {
+          go(address);
+        }
+      });
+    }
+    return name;
+  }
+
+  // Adds to an object row its actions, shown while the row is pointed at or focused, then its size and its date, quiet at
+  // the right. The actions take their room from the name, so that they never cover the size or the date.
+  function objectParts(where, node, row) {
+    var actions = block("div", "actions");
+    var download = block("a", "link", "Download");
+    var remove = button("Delete", true);
+    download.href = API + bucketPath(where.bucket) + "/object?key=" + encodeURIComponent(row.path);
+    download.setAttribute("download", "");
+    remove.setAttribute("aria-label", "Delete " + row.path);
+    remove.addEventListener("click", function () {
+      removeObject(where, { key: row.path, size: row.size });
+    });
+    actions.appendChild(download);
+    actions.appendChild(remove);
+    actions.appendChild(copyButton("Key", row.path));
+    node.appendChild(actions);
+    node.appendChild(block("span", "meta", formatBytes(row.size)));
+    node.appendChild(block("span", "meta", new Date(row.modified).toLocaleString()));
+  }
+
+  // Creates the line of one row of the tree: the guides of its ancestors and its elbow, its box or its dash, its checkbox,
+  // its icon and its name. A note or a button of a level is a line without a checkbox.
+  function treeNode(where, rows, index) {
+    var row = rows[index];
+    var line = block("li", "row");
+    var node = block("div", "node");
+    line.appendChild(node);
+    for (var level = 2; level < row.level; level++) {
+      node.appendChild(guideOf(rows, index, level));
+    }
+    if (row.kind === "note" || row.kind === "more") {
+      line.setAttribute("role", "none");
+      noteParts(where, row, node);
+      return line;
+    }
+    treeItemAttributes(line, row);
+    if (row.level > 1) {
+      node.appendChild(elbowOf(row));
+    }
+    if (row.kind === "folder") {
+      node.appendChild(expanderOf(where, row));
+    } else if (row.kind === "object") {
+      node.appendChild(guide(24, "M0 16h24"));
+    } else {
+      node.appendChild(slot(32));
+    }
+    node.appendChild(checkboxOf(where, row));
+    node.appendChild(iconOf(row));
+    node.appendChild(nameOf(where, row));
+    if (row.kind === "object") {
+      objectParts(where, node, row);
+    }
+    return line;
+  }
+
+  // Completes the line of a note or of a button of a level: the elbow, the space of the boxes, then the text or the button.
+  function noteParts(where, row, node) {
+    if (row.level > 1) {
+      node.appendChild(elbowOf(row));
+    }
+    node.appendChild(slot(80));
+    if (row.kind === "more") {
+      var more = button("Load More");
+      more.disabled = row.pending;
+      more.addEventListener("click", function () {
+        if (!tree.lists[row.prefix].pending) {
+          treeLoad(where, row.prefix);
+        }
+      });
+      node.appendChild(more);
+    } else {
+      node.appendChild(block("span", row.bad ? "tname danger" : "tname quiet", row.text));
+    }
+  }
+
+  // Sets the attributes of a row that is an item: its level, its place among its siblings, its state and its focus.
+  function treeItemAttributes(line, row) {
+    var checked = treeChecked(row.path);
+    line.setAttribute("role", "treeitem");
+    line.setAttribute("aria-level", String(row.level));
+    line.setAttribute("aria-setsize", String(row.group.length));
+    line.setAttribute("aria-posinset", String(row.pos));
+    line.setAttribute("aria-selected", String(checked));
+    line.setAttribute("data-path", row.path);
+    line.setAttribute("data-kind", row.kind);
+    if (row.kind !== "object") {
+      line.setAttribute("aria-expanded", String(Boolean(row.open)));
+    }
+    if (checked) {
+      line.className += " unas-s3-picked";
+    }
+  }
+
+  // Moves through the tree: arrows, Home and End move the focus, Right and Left open and close a folder, Space checks a row, Enter opens a folder.
+  function treeKey(event) {
+    var line = event.target.closest ? event.target.closest('[role="treeitem"]') : null;
+    if (!line) {
+      return;
+    }
+    var items = treeItems();
+    var at = items.indexOf(line);
+    var path = line.getAttribute("data-path");
+    var folder = line.getAttribute("data-kind") !== "object";
+    var open = line.getAttribute("aria-expanded") === "true";
+    var level = Number(line.getAttribute("aria-level"));
+    var where = view.where;
+    var target = null;
+    switch (event.key) {
+      case "ArrowDown":
+        target = items[at + 1];
+        break;
+      case "ArrowUp":
+        target = items[at - 1];
+        break;
+      case "Home":
+        target = items[0];
+        break;
+      case "End":
+        target = items[items.length - 1];
+        break;
+      case "ArrowRight":
+        if (folder && !open) {
+          treeSetOpen(where, path, true);
+        } else if (items[at + 1] && Number(items[at + 1].getAttribute("aria-level")) > level) {
+          target = items[at + 1];
+        }
+        break;
+      case "ArrowLeft":
+        if (folder && open) {
+          treeSetOpen(where, path, false);
+        } else {
+          target = parentItem(items, at, level);
+        }
+        break;
+      case " ":
+        treeToggle(where, path);
+        break;
+      case "Enter":
+        if (folder) {
+          go(pathFor(where.bucket, path));
+        }
+        break;
+      default:
+        return;
+    }
+    event.preventDefault();
+    if (target) {
+      target.focus();
+    }
+  }
+
+  // Returns the item above a row of the tree that is one level up, or undefined at the top.
+  function parentItem(items, at, level) {
+    for (var index = at - 1; index >= 0; index--) {
+      if (Number(items[index].getAttribute("aria-level")) === level - 1) {
+        return items[index];
+      }
+    }
+    return undefined;
+  }
+
+  // Keeps the row that holds the focus as the one the Tab key reaches: the focus of the tree is roving.
+  function treeFocused(event) {
+    var line = event.target.closest ? event.target.closest('[role="treeitem"]') : null;
+    if (line) {
+      tree.focus = line.getAttribute("data-path");
+      treeItems().forEach(function (item) {
+        item.tabIndex = item === line ? 0 : -1;
+      });
+    }
+  }
+
+  // Deletes the rows checked: the bucket alone through its own dialog, or the rows together after one question.
+  function removeChecked(where) {
+    var picks = Object.keys(tree.picked).sort();
+    if (picks[0] === "") {
+      measureBucket(where.bucket).then(function (usage) {
+        removeAll({ bucket: where.bucket, prefix: "" }, usage);
+      }, function (error) {
+        report(BAD, "Not measured: " + error.message);
+      });
+      return;
+    }
+    removeRows(where, picks);
+  }
+
+  // Measures the folders checked, then asks once before deleting the rows checked. A folder too large for one call is refused.
+  function removeRows(where, picks) {
+    var folders = picks.filter(isFolder);
+    report(MUTED, "Counting the rows checked\u2026");
+    Promise.all(folders.map(function (prefix) {
+      return call("GET", bucketPath(where.bucket) + "/usage?prefix=" + encodeURIComponent(prefix));
+    })).then(function (usages) {
+      var usageOf = {};
+      folders.forEach(function (prefix, index) {
+        usageOf[prefix] = usages[index];
+      });
+      var large = folders.filter(function (prefix) {
+        return !usageOf[prefix].complete || usageOf[prefix].objects > MAX_PURGE;
+      });
+      if (large.length) {
+        report(BAD, "The folder \"" + large[0] + "\" holds more than " + MAX_PURGE.toLocaleString("en-US") +
+          " objects: delete it with an S3 client, or delete it in Drive.");
+        return;
+      }
+      askRows(where, picks, usageOf);
+    }, function (error) {
+      report(BAD, "Not counted: " + error.message);
+    });
+  }
+
+  // Shows the dialog of the rows checked, with what each one removes, then deletes them when it is confirmed.
+  function askRows(where, picks, usageOf) {
+    var objects = picks.filter(function (pick) {
+      return !isFolder(pick);
+    }).map(treeObject);
+    var folders = picks.filter(isFolder);
+    var objectBytes = objects.reduce(function (sum, object) {
+      return sum + object.size;
+    }, 0);
+    var below = folders.reduce(function (sum, prefix) {
+      return sum + usageOf[prefix].objects;
+    }, 0);
+    var belowBytes = folders.reduce(function (sum, prefix) {
+      return sum + usageOf[prefix].bytes;
+    }, 0);
+    var effects = [];
+    if (objects.length) {
+      effects.push("Delete " + countObjects(objects.length) + " (" + formatBytes(objectBytes) + ") of the bucket \"" + where.bucket + "\"");
+    }
+    if (folders.length) {
+      effects.push("Remove " + (folders.length === 1 ? "1 folder" : folders.length + " folders") + " and the " + countObjects(below) +
+        " (" + formatBytes(belowBytes) + ") below them");
+    }
+    dialog({
+      title: "Delete " + picks.length + (picks.length === 1 ? " row" : " rows") + "?", label: "Delete", wait: REMOVAL_WAIT,
+      effects: effects, question: "This page cannot bring them back."
+    }, function () {
+      purgeRows(where, picks, usageOf);
+    });
+  }
+
+  // Deletes one row checked with the call of the service for it: an object by its key, a folder by its prefix with the count it was shown.
+  function removeRow(where, pick, usage) {
+    if (!usage) {
+      return call("DELETE", bucketPath(where.bucket) + "/object?key=" + encodeURIComponent(pick));
+    }
+    return call("DELETE", bucketPath(where.bucket) + "/objects?prefix=" + encodeURIComponent(pick) + "&expect=" + usage.objects);
+  }
+
+  // Deletes the rows checked one after the other, and stops at the first refusal.
+  function purgeRows(where, picks, usageOf) {
+    report(MUTED, "Deleting " + picks.length + (picks.length === 1 ? " row" : " rows") + "\u2026");
+    picks.reduce(function (chain, pick) {
+      return chain.then(function () {
+        return removeRow(where, pick, usageOf[pick]);
+      });
+    }, Promise.resolve()).then(function () {
+      endRemoval(where, GOOD, "The rows checked are deleted.");
+    }, function (error) {
+      endRemoval(where, BAD, "Not deleted: " + error.message);
+    });
+  }
+
+  // Ends a removal: the levels are read again, the sizes are measured again, and the page says how it went.
+  function endRemoval(where, color, text) {
+    treeForget();
+    delete state.usage[where.bucket];
+    if (view && isAt(where)) {
+      draw(where);
+      report(color, text);
+    }
   }
 
   // Adds a titled box to the panel, in the look of the boxes of the editor panels of Drive, and returns its body.
@@ -1359,6 +1957,7 @@
     }, function () {
       report(MUTED, "Deleting " + name + "\u2026");
       call("DELETE", bucketPath(where.bucket) + "/object?key=" + encodeURIComponent(object.key)).then(function () {
+        treeForget();
         delete state.usage[where.bucket];
         if (view && isAt(where)) {
           draw(where);
@@ -1398,6 +1997,7 @@
     }, function () {
       report(MUTED, "Deleting the " + what + "\u2026");
       call("DELETE", path).then(function () {
+        treeForget();
         delete state.usage[where.bucket];
         return where.prefix ? null : loadState();
       }).then(function () {
@@ -1473,6 +2073,7 @@
     // Ends the uploads: frees the strip, draws the folder again when it is still shown, and says how it went.
     function finish(color, text) {
       transfer = null;
+      treeForget();
       delete state.usage[where.bucket];
       if (view) {
         view.strip.style.display = "none";
@@ -1632,7 +2233,6 @@
       // Inline button, emphasis and destructive colours.
       c + "links{display:flex;align-items:center;gap:12px}",
       c + "pad{padding:0 8px}",
-      c + "more{margin-top:8px}",
       c + "link{display:inline-flex;align-items:center;gap:4px;padding:0;border:0;border-radius:4px;background:transparent;color:var(--s3-blue6);" +
         "font:inherit;text-decoration:none;white-space:nowrap;cursor:pointer}",
       c + "link:hover{color:var(--s3-blue7)}",
@@ -1647,16 +2247,42 @@
         "text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;user-select:none}",
       c + "table td{height:32px;padding:0 32px 0 8px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}",
       c + "table th:first-child," + c + "table td:first-child{padding:0 8px;text-align:center}",
-      c + "table td:first-child svg{vertical-align:middle;color:var(--s3-n8)}",
       c + "table tbody tr{transition:color .1s linear}",
       c + "table tbody tr:not(:first-child) td{border-top:1px solid var(--s3-divider)}",
       c + "table tbody tr:hover{background:var(--s3-hover)}",
       c + "table tr.unas-s3-press{cursor:pointer}",
       c + "table tr.unas-s3-press:focus-visible{outline:1px solid #66a8ff;outline-offset:-1px}",
-      c + "table td.unas-s3-last{position:relative;overflow:visible}",
-      c + "table td.unas-s3-empty{padding:0 8px;text-align:left;white-space:normal;color:var(--s3-n8)}",
-      c + "actions{position:absolute;top:1px;right:0;bottom:0;display:none;align-items:center;gap:12px;padding:0 8px;background:var(--s3-n1)}",
-      c + "table tr:hover .unas-s3-actions," + c + "table tr:focus-within .unas-s3-actions{display:flex}",
+      // Tree of the bucket, as the tree of the source of a backup in Drive: rows of 32 pixels, guides in columns of 32,
+      // a box that opens a folder, a checkbox of 24 pixels, the icon, the name, and the size and date of an object at the right.
+      c + "tree{margin:0;padding:0;list-style:none}",
+      c + "row{margin:0;padding:0;outline:0}",
+      c + "node{position:relative;display:flex;align-items:center;height:32px;border-bottom:1px solid var(--s3-n3)}",
+      c + "row.unas-s3-picked>.unas-s3-node{background:var(--s3-blue1)}",
+      c + "row:focus-visible>.unas-s3-node{outline:1px solid #66a8ff;outline-offset:-1px}",
+      c + "row:hover .unas-s3-tname{color:var(--s3-n12)}",
+      c + "guide{display:block;flex:none}",
+      c + "guide path{fill:none;stroke:var(--s3-n3);stroke-width:1;shape-rendering:crispEdges}",
+      c + "slot{flex:none;height:32px}",
+      c + "expander{display:flex;align-items:center;justify-content:center;flex:none;width:32px;height:32px;cursor:pointer}",
+      c + "box{display:flex;align-items:center;justify-content:center;flex:none;width:16px;height:16px;border:1px solid var(--s3-n3);" +
+        "border-radius:4px;background:var(--s3-n0);color:var(--s3-n8)}",
+      c + "box svg{width:20px;height:20px}",
+      c + "cb{position:relative;flex:none;width:24px;height:32px;cursor:pointer}",
+      c + "cb input{position:absolute;left:2px;top:8px;width:16px;height:16px;margin:0;-webkit-appearance:none;appearance:none;" +
+        "border:1px solid var(--s3-n6);border-radius:4px;background:var(--s3-n0);cursor:pointer}",
+      c + "cb:hover input{border-color:var(--s3-n7)}",
+      c + "cb.unas-s3-on input," + c + "cb input:indeterminate{background:var(--s3-blue6);border-color:var(--s3-blue6)}",
+      c + "cb .unas-s3-mark{position:absolute;left:2px;top:8px;width:16px;height:16px;color:#fff;pointer-events:none}",
+      c + "cb .unas-s3-mark svg{width:16px;height:16px}",
+      c + "tico{display:flex;flex:none;margin-right:4px;color:var(--s3-blue5)}",
+      c + "tico svg{width:20px;height:20px}",
+      c + "tico.unas-s3-file{color:var(--s3-n8)}",
+      c + "tname{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--s3-n10);line-height:24px;font-size:13px}",
+      c + "tname.unas-s3-quiet{color:var(--s3-n8);white-space:normal}",
+      c + "tname.unas-s3-danger{color:var(--s3-red);white-space:normal}",
+      c + "meta{flex:none;margin-left:16px;color:var(--s3-n8);font-size:12px;line-height:16px;white-space:nowrap}",
+      c + "actions{display:none;flex:none;align-items:center;gap:12px;margin-left:16px}",
+      c + "row:hover>.unas-s3-node>.unas-s3-actions," + c + "row:focus-within>.unas-s3-node>.unas-s3-actions{display:flex}",
       // Progress bar, medium, as the Usage column of the LUN table has it: 72 pixels wide.
       c + "usage{display:flex;align-items:center;gap:4px}",
       c + "bar{flex:none;width:72px;height:4px;margin:8px 0;border-radius:16px;background:var(--s3-n4);overflow:hidden}",
