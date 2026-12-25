@@ -1,0 +1,355 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"crypto/subtle"
+	"encoding/json"
+	"fmt"
+	"log"
+	"net/http"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"time"
+)
+
+const (
+	csiPrefix      = "/csi/v1/"
+	minVolumeBytes = 1 << 20
+	maxVolumeBytes = 1e15
+	// volumeLUN is the number of the only LUN of a volume target.
+	volumeLUN = 0
+	// csiWriteTimeout covers the two helper runs of a volume creation.
+	csiWriteTimeout = 2*helperTimeout + 30*time.Second
+)
+
+var (
+	// The token of the driver only reaches objects named like the volumes of
+	// the Kubernetes provisioner: it cannot touch what was created in Drive.
+	volumeNamePattern = regexp.MustCompile(`^pvc-[a-z0-9-]{1,59}$`)
+	iqnBasePattern    = regexp.MustCompile(`^iqn\.[0-9]{4}-[0-9]{2}\.[a-z0-9][a-z0-9.-]*$`)
+	tokenPattern      = regexp.MustCompile(`^[A-Za-z0-9._~+/=-]{32,512}$`)
+)
+
+// volumeJSON is one Kubernetes volume: an image, its storage object and a
+// target of its own, which exports it as its only LUN.
+type volumeJSON struct {
+	Name             string   `json:"name"`
+	SizeBytes        int64    `json:"sizeBytes"`
+	TargetIQN        string   `json:"targetIqn"`
+	LUN              int      `json:"lun"`
+	Initiators       []string `json:"initiators"`
+	ActiveInitiators []string `json:"activeInitiators"`
+}
+
+// volumeRequest is the body of PUT /volumes/{name}.
+type volumeRequest struct {
+	SizeBytes  int64 `json:"sizeBytes"`
+	Thick      bool  `json:"thick"`
+	WriteCache bool  `json:"writeCache"`
+}
+
+// csiAPI answers the Kubernetes CSI driver. It shares the writer of the Drive
+// API, so that the two never change LIO at the same time.
+type csiAPI struct {
+	wr    *writer
+	base  string
+	token []byte
+}
+
+// volumeChange is one operation of the CSI API: it returns the document to answer.
+type volumeChange func(ctx context.Context, req *http.Request, body json.RawMessage) (any, error)
+
+// loadToken reads the token the CSI driver must present. The file must be
+// private: whoever reads it can create and delete volumes.
+func loadToken(path string) ([]byte, error) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return nil, fmt.Errorf("-csi-token-file: %w", err)
+	}
+	if info.Mode().Perm()&0o077 != 0 {
+		return nil, fmt.Errorf("-csi-token-file %s must be readable by its owner only (chmod 600)", path)
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("-csi-token-file: %w", err)
+	}
+	token := bytes.TrimSpace(raw)
+	if !tokenPattern.Match(token) {
+		return nil, fmt.Errorf("-csi-token-file %s must hold 32 to 512 letters, digits or ._~+/=- characters", path)
+	}
+	return token, nil
+}
+
+// newCSIServer builds the HTTP server of the CSI API. Every call needs the token.
+func newCSIServer(addr string, c csiAPI) *http.Server {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET "+csiPrefix+"volumes/{name}", c.getVolume)
+	mux.HandleFunc("PUT "+csiPrefix+"volumes/{name}", c.handle(c.putVolume))
+	mux.HandleFunc("DELETE "+csiPrefix+"volumes/{name}", c.handle(c.deleteVolume))
+	mux.HandleFunc("PUT "+csiPrefix+"volumes/{name}/initiators/{iqn}", c.handle(c.changeInitiator(true)))
+	mux.HandleFunc("DELETE "+csiPrefix+"volumes/{name}/initiators/{iqn}", c.handle(c.changeInitiator(false)))
+	return &http.Server{
+		Addr:              addr,
+		Handler:           c.requireToken(mux),
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       10 * time.Second,
+		WriteTimeout:      csiWriteTimeout,
+		IdleTimeout:       60 * time.Second,
+	}
+}
+
+// requireToken refuses calls that do not carry the token of the driver.
+func (c csiAPI) requireToken(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		given, found := strings.CutPrefix(req.Header.Get("Authorization"), "Bearer ")
+		if !found || subtle.ConstantTimeCompare([]byte(given), c.token) != 1 {
+			log.Printf("WARNING CSI call refused: missing or wrong token on %s %.80q", req.Method, req.URL.Path)
+			writeError(w, http.StatusUnauthorized, "ErrForbidden", "missing or wrong token")
+			return
+		}
+		next.ServeHTTP(w, req)
+	})
+}
+
+// handle records the call, then applies it alone.
+func (c csiAPI) handle(do volumeChange) http.HandlerFunc {
+	return func(w http.ResponseWriter, req *http.Request) {
+		body, status, err := readJSONBody(w, req)
+		if err != nil {
+			writeError(w, status, "ErrBadRequest", err.Error())
+			return
+		}
+		audit := c.wr.audit
+		if err := audit.record(exchange{Time: audit.now(), Method: req.Method, Path: req.URL.Path, Body: body}); err != nil {
+			internalError(w, "record the change", err)
+			return
+		}
+		c.wr.mu.Lock()
+		defer c.wr.mu.Unlock()
+		result, err := do(req.Context(), req, body)
+		if err != nil {
+			respondError(w, req, err)
+			return
+		}
+		log.Printf("INFO applied %s %s", req.Method, req.URL.Path)
+		writeJSON(w, http.StatusOK, result)
+	}
+}
+
+// targetIQN returns the IQN of the target of a volume.
+func (c csiAPI) targetIQN(name string) string { return c.base + ":" + name }
+
+// findStore returns the storage object with the given name, if LIO holds it.
+func findStore(stores []backstore, name string) *backstore {
+	for i := range stores {
+		if stores[i].Name == name {
+			return &stores[i]
+		}
+	}
+	return nil
+}
+
+// findTarget returns the target with the given IQN, if LIO holds it.
+func findTarget(targets []target, iqn string) *target {
+	for i := range targets {
+		if targets[i].IQN == iqn {
+			return &targets[i]
+		}
+	}
+	return nil
+}
+
+// volume describes a volume from the live state of LIO.
+func (c csiAPI) volume(name string) (volumeJSON, error) {
+	state, err := c.wr.state()
+	if err != nil {
+		return volumeJSON{}, err
+	}
+	store := findStore(state.stores, name)
+	if store == nil {
+		return volumeJSON{}, notFound("volume")
+	}
+	v := volumeJSON{
+		Name: name, SizeBytes: store.SizeBytes, TargetIQN: c.targetIQN(name), LUN: volumeLUN,
+		Initiators: []string{}, ActiveInitiators: []string{},
+	}
+	if t := findTarget(state.targets, v.TargetIQN); t != nil {
+		for _, i := range t.Initiators {
+			v.Initiators = append(v.Initiators, i.IQN)
+		}
+		v.ActiveInitiators = activeHosts(*t)
+	}
+	return v, nil
+}
+
+// getVolume answers GET /volumes/{name}.
+func (c csiAPI) getVolume(w http.ResponseWriter, req *http.Request) {
+	name := req.PathValue("name")
+	if !volumeNamePattern.MatchString(name) {
+		respondError(w, req, badVolumeName())
+		return
+	}
+	v, err := c.volume(name)
+	if err != nil {
+		respondError(w, req, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, v)
+}
+
+// badVolumeName refuses a name outside the ones reserved for Kubernetes volumes.
+func badVolumeName() *refusal {
+	return badRequest("volume name: 'pvc-' followed by 1 to 59 lower-case letters, digits or '-'")
+}
+
+// checkVolume validates the name and the request of a new volume.
+func checkVolume(name string, in volumeRequest) error {
+	switch {
+	case !volumeNamePattern.MatchString(name):
+		return badVolumeName()
+	case in.SizeBytes < minVolumeBytes || in.SizeBytes > maxVolumeBytes:
+		return badRequest("sizeBytes must be between %d and %d", minVolumeBytes, int64(maxVolumeBytes))
+	case in.SizeBytes%sectorBytes != 0:
+		return badRequest("sizeBytes must be a multiple of %d", sectorBytes)
+	}
+	return nil
+}
+
+// putVolume answers PUT /volumes/{name}: it creates what is missing of the
+// volume, so that a call repeated after a failure completes it.
+func (c csiAPI) putVolume(ctx context.Context, req *http.Request, body json.RawMessage) (any, error) {
+	name := req.PathValue("name")
+	var in volumeRequest
+	if err := json.Unmarshal(body, &in); err != nil {
+		return nil, badRequest("body: %v", err)
+	}
+	if err := checkVolume(name, in); err != nil {
+		return nil, err
+	}
+	state, err := c.wr.state()
+	if err != nil {
+		return nil, err
+	}
+	if store := findStore(state.stores, name); store == nil {
+		if err := c.createStore(ctx, name, in); err != nil {
+			return nil, err
+		}
+	} else if store.SizeBytes != in.SizeBytes {
+		return nil, conflict("volume %q already exists with %d bytes", name, store.SizeBytes)
+	}
+	if findTarget(state.targets, c.targetIQN(name)) == nil {
+		params := map[string]any{
+			"iqn": c.targetIQN(name), "alias": name, "enabled": true,
+			"backstores": []string{name}, "initiators": []map[string]string{},
+		}
+		if err := c.wr.lio.apply(ctx, "create_target", params); err != nil {
+			return nil, err
+		}
+	}
+	return c.volume(name)
+}
+
+// createStore creates the image of a volume and its LIO storage object.
+func (c csiAPI) createStore(ctx context.Context, name string, in volumeRequest) error {
+	dir := c.wr.lunDir
+	if err := c.wr.checkDir(dir); err != nil {
+		return &refusal{http.StatusServiceUnavailable, "ErrUnavailable", err.Error()}
+	}
+	free, err := freeBytes(dir)
+	if err != nil {
+		return err
+	}
+	if in.SizeBytes > free {
+		return badRequest("not enough free space: %d bytes asked, %d free", in.SizeBytes, free)
+	}
+	file := filepath.Join(dir, name+".img")
+	if err := createImage(file, in.SizeBytes, in.Thick); err != nil {
+		return err
+	}
+	params := map[string]any{"name": name, "file": file, "size": in.SizeBytes, "write_back": in.WriteCache, "targets": []string{}}
+	if err := c.wr.lio.apply(ctx, "create_lun", params); err != nil {
+		c.wr.discardImage(file)
+		return err
+	}
+	return nil
+}
+
+// deleteVolume answers DELETE /volumes/{name}: the target, then the storage
+// object and its image. A volume left half-made by a failure is removed too.
+func (c csiAPI) deleteVolume(ctx context.Context, req *http.Request, _ json.RawMessage) (any, error) {
+	name := req.PathValue("name")
+	if !volumeNamePattern.MatchString(name) {
+		return nil, badVolumeName()
+	}
+	state, err := c.wr.state()
+	if err != nil {
+		return nil, err
+	}
+	t, store := findTarget(state.targets, c.targetIQN(name)), findStore(state.stores, name)
+	if t == nil && store == nil {
+		return nil, notFound("volume")
+	}
+	if t != nil {
+		if hosts := activeHosts(*t); len(hosts) > 0 {
+			return nil, conflict("volume %q is in use by %s: disconnect it first", name, strings.Join(hosts, ", "))
+		}
+		if err := c.wr.lio.apply(ctx, "delete_target", map[string]any{"iqn": t.IQN}); err != nil {
+			return nil, err
+		}
+	}
+	if store == nil {
+		return struct{}{}, nil
+	}
+	return c.wr.deleteLUN(ctx, store.Serial, nil)
+}
+
+// changeInitiator answers PUT and DELETE /volumes/{name}/initiators/{iqn}: it
+// allows one more host on a volume, or stops allowing it. Removing a host
+// closes its session: this is what fences a node that Kubernetes detaches.
+func (c csiAPI) changeInitiator(allow bool) volumeChange {
+	return func(ctx context.Context, req *http.Request, _ json.RawMessage) (any, error) {
+		name, iqn := req.PathValue("name"), req.PathValue("iqn")
+		if !volumeNamePattern.MatchString(name) {
+			return nil, badVolumeName()
+		}
+		if !iqnPattern.MatchString(iqn) || len(iqn) > 223 || iqn == c.targetIQN(name) {
+			return nil, badRequest("host IQN %.60q must look like iqn.2026-12.lan.host:name, in lower case", iqn)
+		}
+		state, err := c.wr.state()
+		if err != nil {
+			return nil, err
+		}
+		t := findTarget(state.targets, c.targetIQN(name))
+		if t == nil {
+			return nil, notFound("volume")
+		}
+		hosts, allowed := hostsWithout(t.Initiators, iqn)
+		if allow == allowed {
+			return c.volume(name)
+		}
+		if allow {
+			hosts = append(hosts, map[string]string{"iqn": iqn, "tag": "linux"})
+		}
+		if err := c.wr.lio.apply(ctx, "update_target", map[string]any{"iqn": t.IQN, "initiators": hosts}); err != nil {
+			return nil, err
+		}
+		return c.volume(name)
+	}
+}
+
+// hostsWithout returns the hosts of a target for the helper, leaving one out,
+// and tells whether that one was among them.
+func hostsWithout(initiators []initiator, iqn string) ([]map[string]string, bool) {
+	hosts, found := []map[string]string{}, false
+	for _, i := range initiators {
+		if i.IQN == iqn {
+			found = true
+			continue
+		}
+		hosts = append(hosts, map[string]string{"iqn": i.IQN, "tag": i.Tag})
+	}
+	return hosts, found
+}
