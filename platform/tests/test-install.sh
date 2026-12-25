@@ -40,6 +40,9 @@ new_case() {
     cp "$NAS"/units/* "$REPO"/features/*/nas/units/* "$BASE/units/"
     cp "$NAS"/nginx/* "$REPO"/features/*/nas/nginx/* "$BASE/nginx/"
     cp "$REPO/features/iscsi/nas/ui/lio_apply.py" "$BASE/ui/"
+    # What deploy.sh sends from out/ui: install.sh only checks that the override and its mark are there.
+    echo "// override" > "$BASE/ui/unas-kit-override.js"
+    echo "mark" > "$BASE/ui/unas-kit-override.js.sha256"
     printf '#!/bin/sh\n' > "$BASE/ui/unas-iscsid"
     chmod 755 "$BASE/ui/unas-iscsid"
     printf 'POOL_UUID=%s\n' "$UUID" > "$BASE/settings.env"
@@ -248,12 +251,14 @@ run_install
 check "stops, names the binary" failed_with "unas-iscsid"
 check "nothing installed" nothing_installed
 
-echo "== loader of the extension missing"
-new_case
-mv "$BASE/nginx/unas-iscsi-ext-loader.js" "$ROOT/loader.moved"
-run_install
-check "stops, names the loader" failed_with "unas-iscsi-ext-loader.js"
-check "nothing installed" nothing_installed
+echo "== interface override or its mark missing"
+for name in unas-kit-override.js unas-kit-override.js.sha256; do
+    new_case
+    mv "$BASE/ui/$name" "$ROOT/override.moved"
+    run_install
+    check "$name: stops, names the file" failed_with "missing $BASE/ui/$name"
+    check "$name: nothing installed" nothing_installed
+done
 
 echo "== one nginx rule missing"
 new_case

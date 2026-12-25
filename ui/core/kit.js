@@ -4,7 +4,7 @@
 // its own: it reaches the engine through "kit" and through what the engine hands it, nothing else.
 
 // The list where webpack registers the chunks of Drive. Its name ends with the version of Drive:
-// apply.sh reads it in the main script of Drive and writes it here.
+// nginx-apply.sh reads it in the main script of Drive and writes it here.
 var CHUNKS = "@DRIVE_CHUNKS@";
 
 // Read from the console of the browser, as window.unasProKit. console.table(unasProKit.files) gives

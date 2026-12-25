@@ -1,7 +1,8 @@
 #!/bin/bash
 # Test nginx-apply.sh against a fake nginx, a fake systemctl and a fake Drive. Each case runs a copy of
 # the script pointed at its own temporary directories: nothing is written outside them.
-# Usage (the script under test requires root and python3, so run it in the image of the nginx suites):
+# Usage (the script under test requires root and python3, and the interface override is built with node, so
+# run it in the image of the nginx suites):
 #   docker build -q -t unas-nginx-test -f platform/tests/nginx.Dockerfile platform/tests
 #   docker run --rm -v "$PWD:/repo:ro" unas-nginx-test bash /repo/platform/tests/test-nginx-apply.sh
 set -uo pipefail
@@ -9,7 +10,10 @@ set -uo pipefail
 REPO=$(cd "$(dirname "$0")/../.." && pwd)
 NAS=$REPO/platform/nas
 SCREENS="shared-runnable-iscsi-flag.conf shared-runnable-iscsi-api.conf"
-EXTENSION="shared-runnable-iscsi-ext.conf unas-iscsi-ext-loader.js"
+EXTENSION_RULE=shared-runnable-iscsi-ext.conf
+OVERRIDE=unas-kit-override.js
+EXTENSION="$EXTENSION_RULE $OVERRIDE"
+CHUNKS='WEBPACK_CHUNK_DRIVE_@ubnt/unifi-drive-ui@9.9.9'
 KUBERNETES=shared-runnable-iscsi-csi.conf
 failures=0
 
@@ -50,7 +54,7 @@ kept_aside() {
 }
 
 # Tell whether no file of the kit is in the include directory of nginx.
-nothing_installed() { [ -z "$(find "$DEST" -name '*iscsi*')" ]; }
+nothing_installed() { [ -z "$(find "$DEST" -name '*iscsi*' -o -name "$OVERRIDE")" ]; }
 
 # Tell whether the state file holds exactly this line.
 state() { grep -qxF -- "$1" "$STATE" 2>/dev/null; }
@@ -78,10 +82,17 @@ nginx_untouched() { [ ! -s "$CALLS" ]; }
 # Tell whether the output of the script under test holds this text.
 said() { grep -qF -- "$1" "$ROOT/run.log"; }
 
-# Make the fake Drive ship this main script: its manifest names it and the file is there.
+# Make the fake Drive ship this main script: its manifest names it and the file is there, with the
+# list where webpack registers its chunks.
 drive_ships() {
     printf '{"version":"9.9.9","manifest":{"ui":{"dir":"./ui","index":"%s","portal":"index.html"}}}' "$1" > "$DRIVE/config/config.json"
-    echo "console.log('drive')" > "$DRIVE/ui/$1"
+    echo "self[\"$CHUNKS\"]=self[\"$CHUNKS\"]||[];self[\"$CHUNKS\"].push([]);" > "$DRIVE/ui/$1"
+}
+
+# Tell whether the override in nginx is the built one, written for the chunk list of this Drive.
+override_names_chunks() {
+    sed "s|@DRIVE_CHUNKS@|$CHUNKS|g" "$BUILT/$OVERRIDE" | cmp -s - "$DEST/$OVERRIDE" \
+        && grep -qF "var CHUNKS = \"$CHUNKS\";" "$DEST/$OVERRIDE"
 }
 
 # Mark the include directory as left alone by unifi-core for one minute.
@@ -97,8 +108,9 @@ new_case() {
     DRIVE=$ROOT/drive
     STATE=$ROOT/run/nginx.state
     CALLS=$ROOT/nginx.calls
-    mkdir -p "$BASE/nginx" "$DEST" "$ROOT/bin" "$ROOT/run" "$DRIVE/config" "$DRIVE/ui"
+    mkdir -p "$BASE/nginx" "$BASE/ui" "$DEST" "$ROOT/bin" "$ROOT/run" "$DRIVE/config" "$DRIVE/ui"
     cp "$NAS"/nginx/* "$REPO"/features/*/nas/nginx/* "$BASE/nginx/"
+    cp "$BUILT/$OVERRIDE" "$BUILT/$OVERRIDE.sha256" "$BASE/ui/"
     echo "location /proxy/drive/ {}" > "$DEST/shared-runnable-drive.conf"
     echo "upstream drive_api_backend {}" > "$DEST/upstream-drive_api_backend.conf"
     quiet
@@ -149,6 +161,9 @@ run() {
 
 [ "$(id -u)" -eq 0 ] || { echo "ERROR: nginx-apply.sh requires root; run this test in a container (see Usage)" >&2; exit 1; }
 [ -r "$NAS/nginx-apply.sh" ] || { echo "ERROR: $NAS/nginx-apply.sh not found" >&2; exit 1; }
+# The interface override as deploy.sh sends it: built once, with its mark.
+BUILT=$(mktemp -d)
+node "$REPO/ui/build.js" "$BUILT" > "$BUILT/build.log" 2>&1 || { echo "ERROR: ui/build.js does not build the override: $(cat "$BUILT/build.log")" >&2; exit 1; }
 
 echo "== every group accepted, volume API off"
 new_case
@@ -158,7 +173,7 @@ check "exit 0" [ $? -eq 0 ]
 check "screens and extension installed" installed $SCREENS $EXTENSION
 check "Kubernetes rule not installed" absent "$KUBERNETES"
 check "extension rule written for the script of the manifest" rule_names swai-9.9.9.js
-check "loader copied as it is" cmp -s "$NAS/nginx/unas-iscsi-ext-loader.js" "$DEST/unas-iscsi-ext-loader.js"
+check "override written for the chunk list of this Drive" override_names_chunks
 check "nginx reloaded" reloaded
 check "state: screens active" state "screens active"
 check "state: extension active, with the script" state "extension active swai-9.9.9.js"
@@ -184,7 +199,7 @@ check "exit 1" [ $? -eq 1 ]
 check "screens stay" installed $SCREENS
 check "Kubernetes rule stays" installed "$KUBERNETES"
 # shellcheck disable=SC2086
-check "extension taken out, loader included" absent $EXTENSION
+check "extension taken out, override included" absent $EXTENSION
 # shellcheck disable=SC2086
 check "extension kept aside" kept_aside $EXTENSION
 check "nginx reloaded with the other groups" reloaded
@@ -295,6 +310,38 @@ check "extension not installed" absent $EXTENSION
 check "nginx reloaded" reloaded
 check "state: names the module" state "extension failed this nginx has no addition module (--with-http_addition_module)"
 
+echo "== override changed after its build"
+new_case
+echo '// changed by hand' >> "$BASE/ui/$OVERRIDE"
+run
+check "exit 1" [ $? -eq 1 ]
+# shellcheck disable=SC2086
+check "screens stay" installed $SCREENS
+# shellcheck disable=SC2086
+check "extension not installed" absent $EXTENSION
+check "nginx reloaded" reloaded
+check "state: says the script is not the built one" state_starts "extension failed $BASE/ui/$OVERRIDE is not the script ui/build.js made"
+
+echo "== main script of Drive names no chunk list"
+new_case
+echo "window.drive = true;" > "$DRIVE/ui/swai-9.9.9.js"
+run
+check "exit 1" [ $? -eq 1 ]
+# shellcheck disable=SC2086
+check "screens stay" installed $SCREENS
+# shellcheck disable=SC2086
+check "extension not installed" absent $EXTENSION
+check "state: says this Drive is not supported" state_starts "extension failed swai-9.9.9.js names no webpack chunk list"
+
+echo "== main script of Drive names several chunk lists"
+new_case
+echo "self[\"$CHUNKS\"]=[];self[\"WEBPACK_CHUNK_DRIVE_other\"]=[];" > "$DRIVE/ui/swai-9.9.9.js"
+run
+check "exit 1" [ $? -eq 1 ]
+# shellcheck disable=SC2086
+check "extension not installed" absent $EXTENSION
+check "state: says this Drive is not supported" state_starts "extension failed swai-9.9.9.js names several webpack chunk lists"
+
 echo "== script named by the manifest is not there"
 new_case
 mv "$DRIVE/ui/swai-9.9.9.js" "$ROOT/script.moved"
@@ -379,12 +426,13 @@ check "waited" [ $(( $(date +%s) - started )) -ge 3 ]
 check "installed" installed $SCREENS $EXTENSION
 
 echo "== one file missing from the base directory"
-for name in $SCREENS $EXTENSION $KUBERNETES; do
+for name in $SCREENS "nginx/$EXTENSION_RULE" "nginx/$KUBERNETES" "ui/$OVERRIDE" "ui/$OVERRIDE.sha256"; do
+    case $name in */*) ;; *) name=nginx/$name ;; esac
     new_case
-    mv "$BASE/nginx/$name" "$ROOT/moved"
+    mv "$BASE/$name" "$ROOT/moved"
     run
     check "$name: exit 1" [ $? -eq 1 ]
-    check "$name: named" said "missing $BASE/nginx/$name"
+    check "$name: named" said "missing $BASE/$name"
     check "$name: nginx never called" nginx_untouched
     check "$name: nothing installed" nothing_installed
 done

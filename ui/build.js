@@ -1,10 +1,11 @@
 #!/usr/bin/env node
-// Assembles the files of the React override into the one script that nginx appends to the main
+// Assembles the files of the Drive interface override (core/, pages/, drive/) into the one script that nginx appends to the main
 // script of Drive, and refuses whatever is not a valid script: appended to the script of Drive, a
 // syntax error would keep Drive itself from loading.
-// Usage: node experiments/react-override/build.js [output directory]
-//   It writes unas-kit-override.js and unas-kit-override.js.sha256, in out/ next to this file unless
-//   another directory is given. apply.sh installs the script only with that mark.
+// Usage: node ui/build.js [output directory]
+//   It writes unas-kit-override.js and unas-kit-override.js.sha256, in out/ui of the repository unless
+//   another directory is given. deploy.sh copies both to the NAS, and nginx-apply.sh installs the
+//   script only with that mark.
 "use strict";
 
 const crypto = require("node:crypto");
@@ -95,19 +96,19 @@ function write(directory, root = ROOT) {
   return mark;
 }
 
-// Builds into the directory given on the command line, or into out/.
+// Builds into the directory given on the command line, or into out/ui of the repository.
 function main() {
   if (process.argv.length > 3) throw new Error("usage: build.js [output directory]");
-  const directory = path.resolve(process.argv[2] || path.join(ROOT, "out"));
+  const directory = path.resolve(process.argv[2] || path.join(ROOT, "..", "out", "ui"));
   const mark = write(directory);
-  console.log("unas-kit-test: " + path.join(directory, NAME) + " sha256 " + mark);
+  console.log("ui-build: " + path.join(directory, NAME) + " sha256 " + mark);
 }
 
 if (require.main === module) {
   try {
     main();
   } catch (error) {
-    console.error("unas-kit-test: ERROR: " + error.message);
+    console.error("ui-build: ERROR: " + error.message);
     process.exit(1);
   }
 }

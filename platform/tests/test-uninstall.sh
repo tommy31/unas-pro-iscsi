@@ -89,7 +89,7 @@ new_case() {
     for name in flag api ext csi; do
         touch "$NGINX_DIR/shared-runnable-iscsi-$name.conf"
     done
-    touch "$NGINX_DIR/unas-iscsi-ext-loader.js" "$ROOT/run/unas-iscsi-nginx.state"
+    touch "$NGINX_DIR/unas-kit-override.js" "$ROOT/run/unas-iscsi-nginx.state"
     for name in target_core_mod target_core_file iscsi_target_mod; do
         mkdir "$ROOT/sys/module/$name"
     done

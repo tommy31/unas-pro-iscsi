@@ -17,7 +17,7 @@ test("the script holds the engine, then what the kit draws, then the screens of 
   assert.deepEqual(script.split("\n").filter((line) => line.startsWith("// ---- ")).map((line) => line.slice(8)), [
     "core/kit.js", "core/webpack.js", "core/api.js", "core/react.js", "core/inspect.js",
     "pages/s3/BucketBrowser.js", "pages/s3/BucketDetails.js", "pages/s3/BucketIcon.js", "pages/s3/BucketList.js", "pages/s3/ConnectionDetails.js", "pages/s3/CopyButton.js", "pages/s3/DeleteSelected.js", "pages/s3/DriveParts.js", "pages/s3/FilesParts.js", "pages/s3/ItemDetails.js", "pages/s3/Layout.js",
-    "pages/s3/NameDialog.js", "pages/s3/ObjectTable.js", "pages/s3/ObjectTree.js", "pages/s3/Paths.js", "pages/s3/S3Page.js", "pages/s3/ServerState.js", "pages/s3/TreeModel.js", "pages/s3/TreeParts.js", "pages/s3/UploadButton.js", "pages/s3/Usage.js",
+    "pages/s3/NameDialog.js", "pages/s3/ObjectTable.js", "pages/s3/Paths.js", "pages/s3/S3Page.js", "pages/s3/ServerState.js", "pages/s3/UploadButton.js", "pages/s3/Usage.js",
     "drive/dashboard/AllDrivesAndSnapshots.js", "drive/dashboard/Dashboard.js", "drive/dashboard/FileServices.js", "drive/dashboard/IscsiMetrics.js", "drive/dashboard/MainGraph.js",
     "drive/dashboard/StorageInfo.js", "drive/dashboard/styles.js", "drive/iscsi/Controls.js", "drive/iscsi/EditLunPanel.js",
     "drive/iscsi/HostGroupEditor.js", "drive/iscsi/RemoveLunDialog.js", "drive/layout/RootLayout.js", "drive/layout/SideNav.js",
@@ -59,7 +59,7 @@ test("files that are valid one by one and not once together are refused", () => 
   assert.throws(() => assemble(tree({ "core/api.js": "var api = {};\nwith (api) {}\n" })), /^Error: unas-kit-override\.js is not a valid script: /);
 });
 
-test("the build writes the script with the mark apply.sh checks", () => {
+test("the build writes the script with the mark nginx-apply.sh checks", () => {
   const directory = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "unas-kit-out-")), "out");
   const mark = write(directory);
   const script = fs.readFileSync(path.join(directory, NAME));
