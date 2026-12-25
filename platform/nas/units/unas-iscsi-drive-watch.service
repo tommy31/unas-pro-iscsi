@@ -1,0 +1,10 @@
+[Unit]
+Description=Apply the nginx rules of the kit again after an update of UniFi Drive
+ConditionPathExists=/persistent/unas-iscsi/nginx-apply.sh
+
+[Service]
+Type=oneshot
+# unas-iscsi-nginx.service stays active after its run: only a restart runs it again. It is not
+# waited for, so that a later change of the manifest starts this unit again.
+ExecStart=/bin/systemctl --no-block restart unas-iscsi-nginx.service
+SyslogIdentifier=unas-iscsi

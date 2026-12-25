@@ -11,7 +11,7 @@ UUID=11111111-2222-3333-4444-555555555555
 IMAGE=/var/tmp/unas-iscsi-test-pool.img
 CHECK=/run/unas-iscsi-test-check
 PACKAGES="targetcli-fb python3-rtslib-fb python3-configshell-fb python3-pyparsing python3-pyudev python3-six"
-UNITS="unas-iscsi-nginx.service unas-iscsid.service unas-iscsi-backup.path unas-iscsi-backup.service unas-iscsi-modules.service mnt-iscsi.mount"
+UNITS="unas-iscsi-nginx.service unas-iscsi-drive-watch.path unas-iscsi-drive-watch.service unas-iscsid.service unas-iscsi-backup.path unas-iscsi-backup.service unas-iscsi-modules.service mnt-iscsi.mount"
 LOOP=
 failures=0
 
@@ -77,7 +77,7 @@ new_case() {
     STATE=$ROOT/state
     BIN=$ROOT/bin
     mkdir -p "$BASE/ui" "$UNITDIR/rtslib-fb-targetctl.service.d" "$NGINX_DIR" "$VOLUME" "$LUN_MOUNT" "$STATE" "$BIN" \
-        "$ROOT/etc/rtslib-fb-target/backup" "$ROOT/root/.targetcli" "$ROOT/sys/module/ext4" \
+        "$ROOT/etc/rtslib-fb-target/backup" "$ROOT/root/.targetcli" "$ROOT/sys/module/ext4" "$ROOT/run" \
         "$CONFIGFS/iscsi/iqn.2026-12.lan.unas:t1/tpgt_1/acls/iqn.2026-12.lan.host:a"
     printf 'POOL_UUID=%s\n' "$UUID" > "$BASE/settings.env"
     touch "$BASE/install.sh" "$BASE/ui/unas-iscsid" "$BASE/ui/exchanges.jsonl" "$BASE/saveconfig.json" \
@@ -86,9 +86,10 @@ new_case() {
     for unit in $UNITS; do
         touch "$UNITDIR/$unit"
     done
-    for name in flag api ext; do
+    for name in flag api ext csi; do
         touch "$NGINX_DIR/shared-runnable-iscsi-$name.conf"
     done
+    touch "$NGINX_DIR/unas-iscsi-ext-loader.js" "$ROOT/run/unas-iscsi-nginx.state"
     for name in target_core_mod target_core_file iscsi_target_mod; do
         mkdir "$ROOT/sys/module/$name"
     done
@@ -107,7 +108,8 @@ new_case() {
         ": > '$STATE/packages'" "mv '$BIN/targetctl' '$ROOT/targetctl.purged'"
     sed -e "s#/persistent/#$ROOT/persistent/#g" -e "s#/etc/#$ROOT/etc/#g" -e "s#/data/#$ROOT/data/#g" \
         -e "s#/sys/#$ROOT/sys/#g" -e "s#/mnt/iscsi#$ROOT/mnt/iscsi#g" -e "s#/root/#$ROOT/root/#g" \
-        -e "s#=/volume/#=$ROOT/volume/#g" "$NAS/uninstall.sh" > "$ROOT/uninstall.sh"
+        -e "s#=/volume/#=$ROOT/volume/#g" -e "s#=/run/unas-iscsi-nginx#=$ROOT/run/unas-iscsi-nginx#" \
+        "$NAS/uninstall.sh" > "$ROOT/uninstall.sh"
 }
 
 # Mount the pool of the case as on a running NAS: the Drive volume, and the LUN storage holding one image.
@@ -174,7 +176,8 @@ all_files_removed() {
         [ ! -e "$UNITDIR/$unit" ] || return 1
     done
     [ ! -e "$UNITDIR/rtslib-fb-targetctl.service.d" ] && [ ! -e "$ROOT/etc/rtslib-fb-target" ] && [ ! -e "$ROOT/root/.targetcli" ] \
-        && [ ! -e "$LUN_MOUNT" ] && [ ! -e "$BASE" ] && [ -z "$(find "$NGINX_DIR" -name 'shared-runnable-iscsi-*')" ]
+        && [ ! -e "$LUN_MOUNT" ] && [ ! -e "$BASE" ] && [ -z "$(find "$NGINX_DIR" -name '*iscsi*')" ] \
+        && [ ! -e "$ROOT/run/unas-iscsi-nginx.state" ]
 }
 
 # Tell whether the three LIO modules are unloaded and no other module was touched.
@@ -228,6 +231,7 @@ check "no file of the integration left" all_files_removed
 check "rule of Drive kept" test -e "$NGINX_DIR/shared-runnable-drive.conf"
 check "unit of another service kept" test -e "$UNITDIR/ssh.service"
 check "the unit that puts the rules back is disabled before nginx reloads" before "systemctl disable --now unas-iscsi-nginx.service" "nginx -s reload"
+check "the watch on Drive is disabled before nginx reloads" before "systemctl disable --now unas-iscsi-drive-watch.path" "nginx -s reload"
 check "nginx checked before it reloads" before "nginx -t" "nginx -s reload"
 check "API service stopped" called "systemctl disable --now unas-iscsid.service"
 check "module loading disabled at boot" called "systemctl disable --now unas-iscsi-modules.service"
