@@ -279,7 +279,7 @@ check "stops, asks for the shared drive" failed_with "S3_SHARE"
 check "nothing changed" nothing_changed
 
 # shellcheck disable=SC2016 # the command substitution must reach the settings file unexpanded
-for share in "../Sauvegarde" "my share" "s3/sub" '$(touch injected)' "s3&x" ".hidden"; do
+for share in "../backups" "my share" "s3/sub" '$(touch injected)' "s3&x" ".hidden"; do
     echo "== S3_SHARE set to '$share'"
     new_case
     write_settings "$share" 9000 unas.lan

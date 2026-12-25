@@ -313,7 +313,7 @@ func TestControllerPublishRejects(t *testing.T) {
 		{"no volume", func(r *csi.ControllerPublishVolumeRequest) { r.VolumeId = "" }, codes.InvalidArgument},
 		{"no node", func(r *csi.ControllerPublishVolumeRequest) { r.NodeId = "" }, codes.InvalidArgument},
 		{"foreign volume", func(r *csi.ControllerPublishVolumeRequest) { r.VolumeId = "pvc-../x" }, codes.NotFound},
-		{"node by name", func(r *csi.ControllerPublishVolumeRequest) { r.NodeId = "cluster-1-worker-0" }, codes.NotFound},
+		{"node by name", func(r *csi.ControllerPublishVolumeRequest) { r.NodeId = "worker-0" }, codes.NotFound},
 		{"no capability", func(r *csi.ControllerPublishVolumeRequest) { r.VolumeCapability = nil }, codes.InvalidArgument},
 		{"block", func(r *csi.ControllerPublishVolumeRequest) { r.VolumeCapability = blockCapability() }, codes.InvalidArgument},
 	}
