@@ -51,6 +51,7 @@ type hostGroupJSON struct {
 
 // api answers the read calls of the Drive UI from the live LIO state.
 type api struct {
+	s3      s3Config
 	lio     lioReader
 	poolID  string
 	nics    func() (map[string][]net.IP, error)

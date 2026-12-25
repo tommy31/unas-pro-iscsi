@@ -155,6 +155,8 @@ type settings struct {
 	writeRoles string
 	lunDir     string
 	helper     string
+	s3Settings string
+	s3Dir      string
 }
 
 // pythonPath is the interpreter of the rtslib helper on the NAS.
@@ -208,6 +210,7 @@ func newServer(addr string, rec *recorder, a api, wr *writer) *http.Server {
 	} else {
 		mux.HandleFunc("PATCH "+chapRoute, refuseSecret)
 	}
+	s3API{cfg: a.s3, wr: wr}.routes(mux)
 	mux.Handle(apiPrefix, rec)
 	return &http.Server{
 		Addr:              addr,
@@ -232,6 +235,7 @@ func run(ctx context.Context, s settings) error {
 
 	rec := &recorder{out: out, now: time.Now}
 	read := api{lio: lioReader{root: s.configfs}, poolID: s.poolID, nics: systemNICs, extents: fileExtents}
+	read.s3 = s3Config{settings: s.s3Settings, dir: s.s3Dir}
 	var wr *writer
 	if s.writeRoles != "" {
 		wr = &writer{
@@ -280,6 +284,8 @@ func main() {
 	flag.StringVar(&s.writeRoles, "write-roles", "", "comma-separated UniFi OS roles allowed to change LIO; empty keeps the service read-only")
 	flag.StringVar(&s.lunDir, "lun-dir", "/mnt/iscsi", "mounted directory that holds the LUN images")
 	flag.StringVar(&s.helper, "helper", "/persistent/unas-iscsi/ui/lio_apply.py", "rtslib script that applies the changes")
+	flag.StringVar(&s.s3Settings, "s3-settings", "/persistent/unas-iscsi/settings.env", "settings file that names the shared drive, the port and the hosts of the S3 server")
+	flag.StringVar(&s.s3Dir, "s3-dir", "/persistent/unas-iscsi/s3", "directory where s3-install.sh keeps the certificate and the key pairs of the S3 server")
 	flag.Parse()
 
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

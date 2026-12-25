@@ -704,6 +704,7 @@
   }
 
   addStyles();
+  document.head.appendChild(document.createElement("script")).src = API + "ext/s3.js"; // the S3 page, a script of its own
   window.setInterval(follow, 500);
   follow();
 })();
