@@ -42,10 +42,11 @@ ssh "$NAS" 'uname -r'
 docker run --rm --platform linux/arm64 -v "$PWD/from-unas:/in:ro" -v "$PWD/out:/out" -v unas-iscsi-work:/work -v "$PWD/features/iscsi/modules/build.sh:/build.sh:ro" debian:trixie bash /build.sh
 ```
 
-**4. Workstation: build the service.**
+**4. Workstation: build the service and the interface override.** Both are written to `out/ui/`.
 
 ```bash
 mkdir -p out/ui && docker run --rm -v "$PWD/server:/src:ro" -v "$PWD/out/ui:/out" golang:1 sh -c 'cp -r /src /tmp/s && cd /tmp/s && CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o /out/unas-iscsid .'
+docker run --rm -v "$PWD:/repo" node:22-alpine node /repo/ui/build.js
 ```
 
 **5. Workstation: write the settings.** The first command answers a line such as `/volume/11111111-2222-3333-4444-555555555555`: its last part is the pool identifier. Set `POOL_UUID` to it in `platform/nas/settings.env`.
@@ -91,7 +92,7 @@ Reload Drive in the browser: an iSCSI entry appears in its menu. Then reboot the
 
 ### After an update of Drive
 
-The kit depends on one answer of Drive, on the calls of its iSCSI screens and on its manifest, which names its main script. A new name for that script needs nothing: the nginx rules are applied again when the manifest changes. When an update changes something else, the iSCSI menu or the panels disappear, or the screens show errors. The targets keep serving.
+The kit depends on one answer of Drive, on the calls of its iSCSI screens and on its manifest, which names its main script. A new name for that script needs nothing: the nginx rules are applied again when the manifest changes. When an update changes something else, the iSCSI menu or what the kit adds to the screens disappears, or the screens show errors. The targets keep serving. For what the kit adds, the console of the browser names the file concerned: see [Drive interface override](drive-ui.md#how-to-change-it).
 
 `/run/unas-iscsi-nginx.state` holds one line per group of rules (`screens`, `extension`, `kubernetes`):
 

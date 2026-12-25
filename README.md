@@ -10,7 +10,7 @@ Status: experimental. Supported hardware and versions: [Compatibility](docs/inst
 
 | Feature | What you get | Installed | Guide |
 |---|---|---|---|
-| iSCSI | LUNs and Host Groups managed from the iSCSI screens of Drive, with CHAP and scheduled snapshots | always | [features/iscsi](features/iscsi/README.md) |
+| iSCSI | LUNs and Host Groups managed from the iSCSI screens of Drive, with CHAP, scheduled snapshots and figures on the dashboard | always | [features/iscsi](features/iscsi/README.md) |
 | S3 | a Drive shared drive served over S3 and HTTPS, and an S3 page in Drive | on request | [features/s3](features/s3/README.md) |
 | Kubernetes | one LUN per PersistentVolume, through a CSI driver and its Helm chart | on request | [features/kubernetes](features/kubernetes/README.md) |
 
@@ -26,7 +26,7 @@ UniFi OS and Drive stay as Ubiquiti ships them. The kit adds its own files besid
 2. **nginx.** The nginx of UniFi OS includes every `shared-runnable-*.conf` of `/data/unifi-core/config/http/`. The kit puts three rules there:
    - one rewrites a single value in an answer of Drive (`"supported":false` becomes `true`), so that the Drive interface shows the iSCSI screens it already ships;
    - one sends the calls of these screens (`/proxy/drive/api/v2/iscsi/`) to the service of the kit instead of the server of Drive, after the UniFi OS session check;
-   - one appends a loader to the main script of Drive when nginx serves it. The loader fetches the script of the kit, which adds the CHAP and snapshot panels and the S3 page.
+   - one appends the override script of the kit to the main script of Drive when nginx serves it. The script changes what Drive draws, with the components of Drive: CHAP and snapshots in the iSCSI panels, iSCSI figures on the dashboard, the S3 page. See [Drive interface override](docs/drive-ui.md).
 
    nginx empties this directory each time it starts. A unit puts the rules back, by group: the iSCSI screens, the extension, and the Kubernetes API when it is on. A group that `nginx -t` refuses is withdrawn alone; the others stay. The extension rule is written for the script that the manifest of Drive names, and written again when an update of Drive changes that manifest. `/run/unas-iscsi-nginx.state` gives the state of each group.
 3. **Service.** `unas-iscsid` runs as root and listens on the loopback only: it answers what nginx passes on. It drives LIO, takes the snapshots and talks to the S3 server.
@@ -38,9 +38,9 @@ UniFi OS and Drive stay as Ubiquiti ships them. The kit adds its own files besid
 
 | Where | What |
 |---|---|
-| `/persistent/unas-iscsi/` | scripts, units, nginx rules, settings, kernel modules, the service binary |
+| `/persistent/unas-iscsi/` | scripts, units, nginx rules, settings, kernel modules, the service binary, the interface override |
 | `/etc/systemd/system/` | eight units and one drop-in: module loading, mount of `@iscsi`, the service, the nginx rules, a watch on the updates of Drive, a copy of the saved targets |
-| `/data/unifi-core/config/http/` | three rules `shared-runnable-iscsi-*.conf` and the loader `unas-iscsi-ext-loader.js` |
+| `/data/unifi-core/config/http/` | three rules `shared-runnable-iscsi-*.conf` and the override script `unas-kit-override.js` |
 | storage pool | the subvolume `@iscsi`, mounted on `/mnt/iscsi` |
 | `/etc/rtslib-fb-target/` | the saved target configuration |
 | packages | `targetcli-fb` and five Python dependencies, from Debian |
@@ -60,11 +60,12 @@ The names on the NAS are those of the first feature: `unas-iscsid`, `/persistent
 
 | Path | Content |
 |---|---|
-| `platform/` | what every feature needs: installation scripts, units, the rule that loads the script of the kit |
+| `platform/` | what every feature needs: installation scripts, units, the rule that appends the interface override |
 | `features/<name>/` | one feature: `nas/` is copied to the NAS, `tests/` holds its tests |
-| `server/` | `unas-iscsid`, in Go, with the scripts it serves to Drive in `server/ext/` |
+| `server/` | `unas-iscsid`, in Go: the API the screens of Drive and the override call |
+| `ui/` | the override of the Drive interface: one file per place of a screen of Drive ([guide](docs/drive-ui.md)) |
 | `deploy.sh` | copies `platform/nas` and every `features/*/nas` to the NAS |
-| `docs/` | installation guide, screenshots |
+| `docs/` | installation guide, guide of the interface override, screenshots |
 | `tools/` | helpers to inspect Go binaries |
 
 ## Tests
@@ -74,6 +75,9 @@ Everything runs in disposable containers, from the root of the repository. The t
 ```bash
 # The service
 docker run --rm -v "$PWD/server:/src:ro" golang:1 sh -c 'cp -r /src /tmp/s && cd /tmp/s && go vet ./... && go test -cover ./...'
+
+# The interface override, with the real React 18
+docker run --rm -v "$PWD/ui:/src:ro" node:22-alpine sh -c 'mkdir /deps && cd /deps && npm install --silent --no-audit --no-fund react@18.3.1 react-test-renderer@18.3.1 && NODE_PATH=/deps/node_modules node --test "/src/tests/**/*.test.js"'
 
 # The installation scripts, one suite each
 for suite in install deploy uninstall; do
