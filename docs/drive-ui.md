@@ -13,19 +13,19 @@ Drive is a React application. The kit does not edit its page: it changes what Dr
 
 | Screen of Drive | File | Adds |
 |---|---|---|
-| Menu | `ui/drive/layout/SideNav.js` | one entry per page of the kit |
-| Any address the kit owns | `ui/drive/layout/RootLayout.js` | the page of the kit in place of the page of Drive |
-| Dashboard, card "File Services" | `ui/drive/dashboard/FileServices.js` | the lines S3 and iSCSI |
-| Dashboard, storage pool card | `ui/drive/dashboard/StorageInfo.js` | the line "iSCSI Hosts" |
-| Dashboard, column of cards | `ui/drive/dashboard/Dashboard.js` | the cards "iSCSI Throughput" and "LUNs & Snapshots" |
-| iSCSI, panel of a LUN | `ui/drive/iscsi/EditLunPanel.js` | the identifier to copy, the snapshots and their schedule |
-| iSCSI, dialog "Remove LUN" | `ui/drive/iscsi/RemoveLunDialog.js` | a warning about the snapshots |
-| iSCSI, editor of a Host Group | `ui/drive/iscsi/HostGroupEditor.js` | CHAP |
-| `/drive/s3` | `ui/pages/s3/` | the S3 page |
+| Menu | `platform/ui/drive/layout/SideNav.js` | one entry per page of the kit |
+| Any address the kit owns | `platform/ui/drive/layout/RootLayout.js` | the page of the kit in place of the page of Drive |
+| Dashboard, card "File Services" | `platform/ui/drive/dashboard/FileServices.js` | the lines S3 and iSCSI |
+| Dashboard, storage pool card | `platform/ui/drive/dashboard/StorageInfo.js` | the line "iSCSI Hosts" |
+| Dashboard, column of cards | `platform/ui/drive/dashboard/Dashboard.js` | the cards "iSCSI Throughput" and "LUNs & Snapshots" |
+| iSCSI, panel of a LUN | `platform/ui/drive/iscsi/EditLunPanel.js` | the identifier to copy, the snapshots and their schedule |
+| iSCSI, dialog "Remove LUN" | `platform/ui/drive/iscsi/RemoveLunDialog.js` | a warning about the snapshots |
+| iSCSI, editor of a Host Group | `platform/ui/drive/iscsi/HostGroupEditor.js` | CHAP |
+| `/drive/s3` | `platform/ui/pages/s3/` | the S3 page |
 
 ## How to change it
 
-The sources are in `ui/`:
+The sources are in `platform/ui/`:
 
 | Path | Content |
 |---|---|
@@ -56,16 +56,16 @@ kit.override("drive/iscsi/RemoveLunDialog", function (drive) {
 });
 ```
 
-`kit.page` registers a page with its address and its menu entry; `kit.define` registers a piece other files use. `ui/core/kit.js` and `toolsFor` in `ui/core/react.js` describe what a file receives.
+`kit.page` registers a page with its address and its menu entry; `kit.define` registers a piece other files use. `platform/ui/core/kit.js` and `toolsFor` in `platform/ui/core/react.js` describe what a file receives.
 
 **Build, test, deploy.** From the root of the repository:
 
 ```bash
 # Tests, with the real React 18
-docker run --rm -v "$PWD/ui:/src:ro" node:22-alpine sh -c 'mkdir /deps && cd /deps && npm install --silent --no-audit --no-fund react@18.3.1 react-test-renderer@18.3.1 && NODE_PATH=/deps/node_modules node --test "/src/tests/**/*.test.js"'
+docker run --rm -v "$PWD/platform/ui:/src:ro" node:22-alpine sh -c 'mkdir /deps && cd /deps && npm install --silent --no-audit --no-fund react@18.3.1 react-test-renderer@18.3.1 && NODE_PATH=/deps/node_modules node --test "/src/tests/**/*.test.js"'
 
 # Build: writes out/ui/unas-kit-override.js and its mark
-docker run --rm -v "$PWD:/repo" node:22-alpine node /repo/ui/build.js
+docker run --rm -v "$PWD:/repo" node:22-alpine node /repo/platform/ui/build.js
 
 # Copy to the NAS, then install the script in nginx
 ./deploy.sh "$NAS"
@@ -78,7 +78,7 @@ Expected: `extension active` with the name of the main script of Drive. Then rel
 
 ## Warnings and recommendations
 
-- The override runs in the UniFi OS session of whoever opens Drive, with their rights. Review a change to `ui/` as a change to a privileged program.
+- The override runs in the UniFi OS session of whoever opens Drive, with their rights. Review a change to `platform/ui/` as a change to a privileged program.
 - Never deploy a script that `build.js` did not write. `nginx-apply.sh` refuses a script whose mark does not match: a script cut short would keep Drive itself from loading.
 - It relies on internals of Drive that Ubiquiti does not document: its webpack list, React 18, and the names of its components. An update of Drive can remove any of them. The file concerned is then off, and Drive is intact.
 - Drive reports errors to Ubiquiti (Sentry), with the message of the error, the address of the page and of each call, and the `id`, `class`, `title`, `name` and `aria-label` of clicked elements. Keep private data out of all of these.

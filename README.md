@@ -64,11 +64,10 @@ UniFi OS and Drive stay as Ubiquiti ships them. The kit adds its own files besid
 |---|---|
 | `platform/` | what every feature needs: installation scripts, units, the rule that appends the interface override |
 | `features/<name>/` | one feature: `nas/` is copied to the NAS, `tests/` holds its tests |
-| `server/` | `unas-kitd`, in Go: the API the screens of Drive and the override call |
-| `ui/` | the override of the Drive interface: one file per place of a screen of Drive ([guide](docs/drive-ui.md)) |
+| `platform/server/` | `unas-kitd`, in Go: the API the screens of Drive and the override call |
+| `platform/ui/` | the override of the Drive interface: one file per place of a screen of Drive ([guide](docs/drive-ui.md)) |
 | `deploy.sh` | copies `platform/nas` and every `features/*/nas` to the NAS |
 | `docs/` | installation guide, guide of the interface override, screenshots |
-| `tools/` | helpers to inspect Go binaries |
 
 ## Tests
 
@@ -76,10 +75,10 @@ Everything runs in disposable containers, from the root of the repository. The t
 
 ```bash
 # The service
-docker run --rm -v "$PWD/server:/src:ro" golang:1 sh -c 'cp -r /src /tmp/s && cd /tmp/s && go vet ./... && go test -cover ./...'
+docker run --rm -v "$PWD/platform/server:/src:ro" golang:1 sh -c 'cp -r /src /tmp/s && cd /tmp/s && go vet ./... && go test -cover ./...'
 
 # The interface override, with the real React 18
-docker run --rm -v "$PWD/ui:/src:ro" node:22-alpine sh -c 'mkdir /deps && cd /deps && npm install --silent --no-audit --no-fund react@18.3.1 react-test-renderer@18.3.1 && NODE_PATH=/deps/node_modules node --test "/src/tests/**/*.test.js"'
+docker run --rm -v "$PWD/platform/ui:/src:ro" node:22-alpine sh -c 'mkdir /deps && cd /deps && npm install --silent --no-audit --no-fund react@18.3.1 react-test-renderer@18.3.1 && NODE_PATH=/deps/node_modules node --test "/src/tests/**/*.test.js"'
 
 # The installation scripts, one suite each
 for suite in install deploy uninstall; do

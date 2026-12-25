@@ -52,7 +52,7 @@ for file in $NGINX_FILES; do
     [ -r "$BASE/nginx/$file" ] || fail "missing $BASE/nginx/$file"
 done
 for file in $UI_FILES; do
-    [ -r "$BASE/ui/$file" ] || fail "missing $BASE/ui/$file; build the interface override (node ui/build.js) and run deploy.sh again"
+    [ -r "$BASE/ui/$file" ] || fail "missing $BASE/ui/$file; build the interface override (node platform/ui/build.js) and run deploy.sh again"
 done
 command -v targetctl >/dev/null || fail "targetctl not found; run: apt-get install --no-install-recommends targetcli-fb"
 for unit in $UNITS 10-unas-iscsi.conf; do

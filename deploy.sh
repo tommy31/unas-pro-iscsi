@@ -11,7 +11,7 @@ set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 BASE=/persistent/unas-kit
 SETTINGS=$HERE/platform/nas/settings.env
-# What ui/build.js makes: the script nginx appends to the main script of Drive, and its mark.
+# What platform/ui/build.js makes: the script nginx appends to the main script of Drive, and its mark.
 OVERRIDE="unas-kit-override.js unas-kit-override.js.sha256"
 
 # Print an error with its remediation and stop.
@@ -64,7 +64,7 @@ SSH_OPTIONS=("$@")
 collect
 [ -x "$HERE/out/ui/unas-kitd" ] || fail "missing out/ui/unas-kitd; build the service first (see docs/installation.md)"
 for name in $OVERRIDE; do
-    [ -r "$HERE/out/ui/$name" ] || fail "missing out/ui/$name; build the interface override first: node ui/build.js (see docs/installation.md)"
+    [ -r "$HERE/out/ui/$name" ] || fail "missing out/ui/$name; build the interface override first: node platform/ui/build.js (see docs/installation.md)"
 done
 KERNEL=$(remote uname -r) || fail "cannot run a command on $TARGET over SSH"
 MODULES=$HERE/out/modules/$KERNEL

@@ -100,7 +100,7 @@ mkdir -p "$BASE/nginx" "$BASE/ui" "$DEST" "$DRIVE/config" "$DRIVE/ui" "$INCLUDES
 # As deploy.sh leaves them: the rules of the platform and of the features, and the interface override
 # with its mark, in one directory only root enters.
 cp "$NAS"/nginx/* "$REPO"/features/*/nas/nginx/* "$BASE/nginx/"
-node "$REPO/ui/build.js" "$BASE/ui" > "$WORK/build.log" 2>&1 || stop "ui/build.js does not build the override: $(cat "$WORK/build.log")"
+node "$REPO/platform/ui/build.js" "$BASE/ui" > "$WORK/build.log" 2>&1 || stop "platform/ui/build.js does not build the override: $(cat "$WORK/build.log")"
 # The override as nginx-apply.sh must install it: with the name of the chunk list of this Drive.
 sed "s|@DRIVE_CHUNKS@|$CHUNKS|g" "$BASE/ui/$OVERRIDE" > "$WORK/override.js"
 cp "$NAS/nginx-apply.sh" "$BASE/"

@@ -2,7 +2,7 @@
 // Assembles the files of the Drive interface override (core/, pages/, drive/) into the one script that nginx appends to the main
 // script of Drive, and refuses whatever is not a valid script: appended to the script of Drive, a
 // syntax error would keep Drive itself from loading.
-// Usage: node ui/build.js [output directory]
+// Usage: node platform/ui/build.js [output directory]
 //   It writes unas-kit-override.js and unas-kit-override.js.sha256, in out/ui of the repository unless
 //   another directory is given. deploy.sh copies both to the NAS, and nginx-apply.sh installs the
 //   script only with that mark.
@@ -99,7 +99,7 @@ function write(directory, root = ROOT) {
 // Builds into the directory given on the command line, or into out/ui of the repository.
 function main() {
   if (process.argv.length > 3) throw new Error("usage: build.js [output directory]");
-  const directory = path.resolve(process.argv[2] || path.join(ROOT, "..", "out", "ui"));
+  const directory = path.resolve(process.argv[2] || path.join(ROOT, "..", "..", "out", "ui"));
   const mark = write(directory);
   console.log("ui-build: " + path.join(directory, NAME) + " sha256 " + mark);
 }
