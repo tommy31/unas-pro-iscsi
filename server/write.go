@@ -319,7 +319,9 @@ func targetIQNs(ids []string, targets []target) ([]string, error) {
 	return iqns, nil
 }
 
-// deleteLUN answers DELETE /luns/{id}: it removes the storage object, then its image file.
+// deleteLUN answers DELETE /luns/{id}: it removes the storage object, then the
+// snapshots of the LUN, its image file and its snapshot schedule. Nothing of a
+// deleted LUN is kept: its snapshots can no longer be restored.
 func (wr *writer) deleteLUN(ctx context.Context, id string, _ json.RawMessage) (any, error) {
 	state, err := wr.state()
 	if err != nil {
@@ -342,18 +344,17 @@ func (wr *writer) deleteLUN(ctx context.Context, id string, _ json.RawMessage) (
 			return nil, conflict("LUN %q is in use by %s: disconnect it first", found.Name, strings.Join(hosts, ", "))
 		}
 	}
-	snapshots, err := listSnapshots(*found)
-	if err != nil {
-		return nil, err
-	}
-	if len(snapshots) > 0 {
-		return nil, conflict("LUN %q has %d snapshot(s): delete them first", found.Name, len(snapshots))
-	}
 	if err := wr.lio.apply(ctx, "delete_lun", map[string]any{"name": found.Name}); err != nil {
 		return nil, err
 	}
+	if _, err := removeSnapshots(*found); err != nil {
+		return nil, fmt.Errorf("LUN %s removed from LIO but its image and snapshots remain: %w", found.Name, err)
+	}
 	if err := os.Remove(found.File); err != nil {
 		return nil, fmt.Errorf("LUN %s removed from LIO but its image remains: %w", found.Name, err)
+	}
+	if err := wr.dropSchedule(id); err != nil {
+		return nil, fmt.Errorf("LUN %s deleted but its snapshot schedule remains: %w", found.Name, err)
 	}
 	return struct{}{}, nil
 }
