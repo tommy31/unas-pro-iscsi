@@ -95,7 +95,7 @@ disable_unit() {
 remove_nginx_rules() {
     local rule removed=no
     rm -f -- "$NGINX_STATE"
-    for rule in "$NGINX_DIR"/shared-runnable-iscsi-*.conf "$NGINX_DIR/$NGINX_OVERRIDE"; do
+    for rule in "$NGINX_DIR"/shared-runnable-iscsi-*.conf "$NGINX_DIR/shared-runnable-kit-override.conf" "$NGINX_DIR/$NGINX_OVERRIDE"; do
         [ -e "$rule" ] || continue
         rm -f -- "$rule"
         removed=yes

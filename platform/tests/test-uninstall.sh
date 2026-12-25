@@ -86,10 +86,10 @@ new_case() {
     for unit in $UNITS; do
         touch "$UNITDIR/$unit"
     done
-    for name in flag api ext csi; do
+    for name in flag api csi; do
         touch "$NGINX_DIR/shared-runnable-iscsi-$name.conf"
     done
-    touch "$NGINX_DIR/unas-kit-override.js" "$ROOT/run/unas-iscsi-nginx.state"
+    touch "$NGINX_DIR/shared-runnable-kit-override.conf" "$NGINX_DIR/unas-kit-override.js" "$ROOT/run/unas-iscsi-nginx.state"
     for name in target_core_mod target_core_file iscsi_target_mod; do
         mkdir "$ROOT/sys/module/$name"
     done
@@ -176,7 +176,7 @@ all_files_removed() {
         [ ! -e "$UNITDIR/$unit" ] || return 1
     done
     [ ! -e "$UNITDIR/rtslib-fb-targetctl.service.d" ] && [ ! -e "$ROOT/etc/rtslib-fb-target" ] && [ ! -e "$ROOT/root/.targetcli" ] \
-        && [ ! -e "$LUN_MOUNT" ] && [ ! -e "$BASE" ] && [ -z "$(find "$NGINX_DIR" -name '*iscsi*')" ] \
+        && [ ! -e "$LUN_MOUNT" ] && [ ! -e "$BASE" ] && [ -z "$(find "$NGINX_DIR" -name '*iscsi*' -o -name '*kit-override*')" ] \
         && [ ! -e "$ROOT/run/unas-iscsi-nginx.state" ]
 }
 
