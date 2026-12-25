@@ -1,0 +1,145 @@
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: {{ include "unas-csi.fullname" . }}-node
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "unas-csi.labels" . | nindent 4 }}
+    app.kubernetes.io/component: node
+spec:
+  selector:
+    matchLabels:
+      {{- include "unas-csi.selectorLabels" (dict "root" . "component" "node") | nindent 6 }}
+  updateStrategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 1
+  template:
+    metadata:
+      labels:
+        {{- include "unas-csi.labels" . | nindent 8 }}
+        app.kubernetes.io/component: node
+      {{- with .Values.node.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+    spec:
+      serviceAccountName: {{ include "unas-csi.fullname" . }}-node
+      automountServiceAccountToken: false
+      priorityClassName: {{ .Values.node.priorityClassName }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      # iscsiadm reaches the iscsid of the host through a socket of the host
+      # network namespace: without it no session can be opened.
+      hostNetwork: true
+      dnsPolicy: ClusterFirstWithHostNet
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: driver
+          image: {{ include "unas-csi.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args:
+            - --endpoint=unix:///csi/csi.sock
+            - --node
+            - --chroot-dir={{ .Values.node.chrootDir }}
+            - --iscsiadm-path={{ .Values.node.iscsiadmPath }}
+            - --initiator-name-file={{ .Values.node.initiatorNameFile }}
+            # Under the kubelet plugin directory of the host: the record of the
+            # open sessions survives a restart of this pod.
+            - --state-dir=/csi/state
+          livenessProbe:
+            httpGet:
+              host: localhost
+              path: /healthz
+              port: {{ .Values.node.livenessPort }}
+            initialDelaySeconds: 10
+            periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 5
+          # Privileged is required: the plugin enters the root of the host to
+          # run iscsiadm, formats disks and propagates mounts to the kubelet.
+          securityContext:
+            privileged: true
+          resources:
+            {{- toYaml .Values.node.resources | nindent 12 }}
+          volumeMounts:
+            - name: plugin-dir
+              mountPath: /csi
+            - name: kubelet-dir
+              mountPath: {{ .Values.kubeletDir }}
+              mountPropagation: Bidirectional
+            - name: host-root
+              mountPath: {{ .Values.node.chrootDir }}
+              mountPropagation: HostToContainer
+            - name: host-dev
+              mountPath: /dev
+        # The two sidecars run as root because the sockets they use belong to
+        # root on the host, but without any capability.
+        - name: node-driver-registrar
+          image: {{ .Values.sidecars.nodeDriverRegistrar.image }}
+          imagePullPolicy: IfNotPresent
+          args:
+            - --csi-address=/csi/csi.sock
+            - --kubelet-registration-path={{ include "unas-csi.pluginDir" . }}/csi.sock
+            - --v=2
+          securityContext:
+            {{- include "unas-csi.restrictedSecurityContext" . | nindent 12 }}
+          resources:
+            {{- toYaml .Values.sidecars.nodeDriverRegistrar.resources | nindent 12 }}
+          volumeMounts:
+            - name: plugin-dir
+              mountPath: /csi
+            - name: registration-dir
+              mountPath: /registration
+        - name: liveness-probe
+          image: {{ .Values.sidecars.livenessProbe.image }}
+          imagePullPolicy: IfNotPresent
+          args:
+            - --csi-address=/csi/csi.sock
+            - --http-endpoint=localhost:{{ .Values.node.livenessPort }}
+            - --probe-timeout=3s
+          securityContext:
+            {{- include "unas-csi.restrictedSecurityContext" . | nindent 12 }}
+          resources:
+            {{- toYaml .Values.sidecars.livenessProbe.resources | nindent 12 }}
+          volumeMounts:
+            - name: plugin-dir
+              mountPath: /csi
+      volumes:
+        # Own directory of this driver: the other CSI drivers of the node keep theirs.
+        - name: plugin-dir
+          hostPath:
+            path: {{ include "unas-csi.pluginDir" . }}
+            type: DirectoryOrCreate
+        - name: registration-dir
+          hostPath:
+            path: {{ trimSuffix "/" .Values.kubeletDir }}/plugins_registry
+            type: Directory
+        - name: kubelet-dir
+          hostPath:
+            path: {{ .Values.kubeletDir }}
+            type: Directory
+        - name: host-root
+          hostPath:
+            path: /
+            type: Directory
+        - name: host-dev
+          hostPath:
+            path: /dev
+            type: Directory
+      {{- with .Values.node.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.node.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.node.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
