@@ -200,6 +200,9 @@ main() {
     [ "$(id -u)" -eq 0 ] || fail "must run as root"
     # The optional S3 server keeps its scripts, its certificate and its key pairs in the directory removed below.
     [ ! -e "$UNITDIR/unas-s3.service" ] || fail "the S3 server is still installed; run: bash $BASE/s3-uninstall.sh, then run again"
+    # The optional secrets vault keeps its scripts and the binary of its API in the directory removed below.
+    [ ! -e "$UNITDIR/unas-bao.service" ] && [ ! -e "$UNITDIR/unas-secretsd.service" ] \
+        || fail "the secrets vault is still installed; run: bash $BASE/secrets-uninstall.sh --keep-data or --delete-data, then run again"
     check_no_host_connected
     check_packages
     if [ "$MODE" = --delete-luns ]; then
