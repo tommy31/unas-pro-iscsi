@@ -157,11 +157,39 @@ function within(node, tag, label) {
   return found[0];
 }
 
+// Returns the rows of the table of the page, as the table of Drive draws them.
+function rows(renderer) {
+  return renderer.root.findAll((node) => node.type === "tbody").flatMap((body) => body.findAll((node) => node.type === "tr"));
+}
+
+// Returns the name a row of the table shows, in its second cell: the first one holds the key.
+function nameIn(row) {
+  return text(row.findAll((node) => node.type === "td")[1]);
+}
+
+// Returns the names of the rows of the table, in the order drawn.
+function names(renderer) {
+  return rows(renderer).map(nameIn);
+}
+
 // Returns the row of the table of the page with this name.
 function rowOf(renderer, name) {
-  const found = renderer.root.findAll((node) => node.type === "div" && node.props.role === "row" && node.props["data-name"] === name);
+  const found = rows(renderer).filter((row) => nameIn(row) === name);
   if (found.length !== 1) throw new Error("expected one row " + name + ", found " + found.length);
   return found[0];
+}
+
+// Returns the side panel while it is in the page, or null while it is away.
+function panel(renderer) {
+  const found = renderer.root.findAll((node) => node.type === "aside" && node.props["data-side"] === "panel");
+  if (found.length > 1) throw new Error("expected one side panel at most, found " + found.length);
+  return found[0] || null;
+}
+
+// Returns the title of the side panel, its first heading, or "" while it is away.
+function panelTitle(renderer) {
+  const shown = panel(renderer);
+  return shown ? text(shown.findAll((node) => node.type === "h2")[0]) : "";
 }
 
 // Returns the frames the page draws: their source, their height and their attributes.
@@ -173,5 +201,6 @@ function frames(renderer) {
 const VALUE_MARKER = "MARKER-VALUE-7f3a";
 
 module.exports = {
-  STATUS, SECRETS, DESCRIBED, TICKET, VALUE_MARKER, BASE, ok, refused, running, vault, openSecrets, flush, press, type, message, one, find, text, link, within, rowOf, frames,
+  STATUS, SECRETS, DESCRIBED, TICKET, VALUE_MARKER, BASE, ok, refused, running, vault, openSecrets, flush, press, type, message, one, find, text, link, within,
+  names, rowOf, panel, panelTitle, frames,
 };

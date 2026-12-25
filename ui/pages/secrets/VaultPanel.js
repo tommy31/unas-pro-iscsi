@@ -1,8 +1,9 @@
-// Piece of the secrets page: the block "Vault" of the left column, with the state of the vault and its version.
+// Piece of the secrets page: the group "Vault" of the left column, with the state of the vault and its version.
 // Address: /drive/secrets, at the left of the page.
-// Screen of Drive it follows: the groups of the column of a shared drive (pages/s3/Layout.js).
-// Draws: a card that folds, the status ball and the name of the state, then the version when the API gives one.
-// Drawn with: the group card, the status ball and the text of Drive.
+// Screen of Drive it follows: the groups of the column of the iSCSI screen (pages/s3/Layout.js).
+// Draws: a group that folds, the status ball and the name of the state, the version when the API gives
+// one, and "Refresh", as the group "S3 Server" of the list of the buckets.
+// Drawn with: the group of the column, the status ball, the text and the link of Drive.
 // Used by: pages/secrets/SecretsBrowser.js.
 kit.define("pages/secrets/VaultPanel", function (drive) {
   var create = drive.create;
@@ -10,11 +11,14 @@ kit.define("pages/secrets/VaultPanel", function (drive) {
   var layout = drive.use("pages/s3/Layout");
   var states = drive.use("pages/secrets/VaultStates");
 
-  // Draws the block of the vault: { state, version }.
+  // Draws the group of the vault: { state, version, onRefresh() }.
   return function VaultPanel(props) {
     var known = states.STATES[props.state];
-    return create(parts.GroupCard, { header: "Vault", defaultIsOpen: true },
-      create(layout.Row, null, create(parts.StatusBall, { variant: known.ball, size: "small" }), create(parts.Text, { variant: "body-primary" }, known.name)),
-      props.version ? create(parts.Text, { variant: "body-secondary" }, "Version " + props.version) : null);
+    return create(layout.Group, { header: "Vault" },
+      create(layout.Row, null,
+        create(parts.StatusBall, { variant: known.ball }),
+        create(parts.Text, { size: "medium", isTruncated: true }, known.name)),
+      props.version ? create(parts.Text, { variant: "body-secondary" }, "Version " + props.version) : null,
+      create(layout.Links, null, create(parts.Link, { fontSize: "medium", onClick: props.onRefresh }, "Refresh")));
   };
 });

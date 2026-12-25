@@ -18,7 +18,9 @@ kit.define("pages/secrets/FrameSession", function (drive) {
   var THEME = "light";
   var SOURCE = "unas-secrets";
   var PAGE_SOURCE = "unas-secrets-page";
-  var HEIGHT = { field: 56, view: 320, least: 48, most: 600 };
+  // The heights of the frame, in pixels: the field (its label and one line) and the line of a view, as the
+  // service draws them before it tells its own height; then the range a frame may ask for.
+  var HEIGHT = { field: 52, view: 20, least: 20, most: 600 };
 
   // Returns the address of the frame that holds this ticket: the ticket and the theme, and no name.
   function srcOf(ticket) {
