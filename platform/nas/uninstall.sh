@@ -138,9 +138,14 @@ unload_modules() {
     done
 }
 
-# Remove our unit files and the drop-in added to the unit of the package.
+# Remove our unit files, the drop-in added to the unit of the package, and the one that opens the volume API
+# for Kubernetes: left behind, it would keep the service of a later installation from starting, for want of its token.
 remove_units() {
     local unit
+    rm -f -- "$UNITDIR/unas-kitd.service.d/10-csi.conf"
+    if [ -d "$UNITDIR/unas-kitd.service.d" ]; then
+        rmdir --ignore-fail-on-non-empty "$UNITDIR/unas-kitd.service.d"
+    fi
     for unit in $NGINX_UNITS $UNITS mnt-iscsi.mount; do
         rm -f -- "$UNITDIR/$unit"
     done
