@@ -41,16 +41,16 @@ openssl s_client -connect 192.168.1.106:443 -servername unifi.local </dev/null 2
 kubectl -n unas-csi create secret generic unas-csi --from-file=token=./token --from-file=ca.crt=./ca.crt
 ```
 
-- The image of the driver. No image is published: build it from `csi/`, at the root of the repository, and push it to a registry the cluster can read:
+- The image of the driver. No image is published: build it from `features/kubernetes/driver/`, from the root of the repository, and push it to a registry the cluster can read:
 
 ```bash
-docker build --platform linux/amd64 --build-arg VERSION=0.1.0 -t ghcr.io/tommy31/unas-csi-driver-iscsi:0.1.0 csi/
+docker build --platform linux/amd64 --build-arg VERSION=0.1.0 -t ghcr.io/tommy31/unas-csi-driver-iscsi:0.1.0 features/kubernetes/driver/
 ```
 
 ## Usage
 
 ```bash
-helm upgrade --install unas-csi-driver-iscsi charts/unas-csi-driver-iscsi \
+helm upgrade --install unas-csi-driver-iscsi features/kubernetes/chart \
   --namespace unas-csi \
   --set nas.url=https://192.168.1.106/unas-iscsi/csi/v1 \
   --set nas.existingSecret=unas-csi \

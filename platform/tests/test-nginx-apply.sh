@@ -2,10 +2,11 @@
 # Test nginx-apply.sh against a fake nginx. Each case runs a copy of the script pointed at its own
 # temporary directories: nothing is written outside them.
 # Usage (the script under test requires root, so run it in a container):
-#   docker run --rm -v "$PWD:/repo:ro" debian:trixie bash /repo/tests/test-nginx-apply.sh
+#   docker run --rm -v "$PWD:/repo:ro" debian:trixie bash /repo/platform/tests/test-nginx-apply.sh
 set -uo pipefail
 
-NAS=$(cd "$(dirname "$0")/../nas" && pwd)
+REPO=$(cd "$(dirname "$0")/../.." && pwd)
+NAS=$REPO/platform/nas
 failures=0
 
 # Report one expectation and count it when it fails.
@@ -43,7 +44,7 @@ new_case() {
     DEST=$ROOT/http
     CALLS=$ROOT/nginx.calls
     mkdir -p "$BASE/nginx" "$DEST" "$ROOT/bin"
-    cp "$NAS"/nginx/shared-runnable-iscsi-*.conf "$BASE/nginx/"
+    cp "$NAS"/nginx/shared-runnable-iscsi-*.conf "$REPO"/features/*/nas/nginx/shared-runnable-iscsi-*.conf "$BASE/nginx/"
     echo "location /proxy/drive/ {}" > "$DEST/shared-runnable-drive.conf"
     echo "upstream drive_api_backend {}" > "$DEST/upstream-drive_api_backend.conf"
     touch -d "1 minute ago" "$DEST"
