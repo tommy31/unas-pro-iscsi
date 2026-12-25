@@ -155,6 +155,9 @@ type settings struct {
 	writeRoles string
 	lunDir     string
 	helper     string
+	csiAddr    string
+	csiToken   string
+	csiIQNBase string
 	s3Settings string
 	s3Dir      string
 }
@@ -182,7 +185,7 @@ func (s settings) validate() error {
 	if !info.IsDir() {
 		return fmt.Errorf("-configfs %s is not a directory", s.configfs)
 	}
-	if s.writeRoles == "" {
+	if s.writeRoles == "" && s.csiAddr == "" {
 		return nil
 	}
 	if info, err := os.Stat(s.lunDir); err != nil || !info.IsDir() {
@@ -191,7 +194,22 @@ func (s settings) validate() error {
 	if info, err := os.Stat(s.helper); err != nil || !info.Mode().IsRegular() {
 		return fmt.Errorf("-helper %q is not a file", s.helper)
 	}
-	return nil
+	if s.csiAddr == "" {
+		return nil
+	}
+	if !iqnBasePattern.MatchString(s.csiIQNBase) {
+		return fmt.Errorf("-csi-iqn-base %q must look like iqn.2026-12.lan.unas", s.csiIQNBase)
+	}
+	return loopbackAddr(s.csiAddr)
+}
+
+// roleList returns the roles allowed to change LIO from Drive, none when the
+// option is empty: the service may then apply changes for the CSI driver only.
+func roleList(option string) []string {
+	if option == "" {
+		return nil
+	}
+	return strings.Split(option, ",")
 }
 
 // newServer builds the HTTP server: the two lists are read from LIO, the
@@ -205,7 +223,7 @@ func newServer(addr string, rec *recorder, a api, wr *writer) *http.Server {
 	mux.HandleFunc("GET "+chapRoute, a.getCHAP)
 	mux.HandleFunc("GET "+snapshotsRoute, a.getSnapshots)
 	mux.HandleFunc("GET "+usageRoute, slow(a.getSnapshotUsage))
-	if wr != nil {
+	if wr != nil && len(wr.roles) > 0 {
 		wr.routes(mux)
 	} else {
 		mux.HandleFunc("PATCH "+chapRoute, refuseSecret)
@@ -237,10 +255,10 @@ func run(ctx context.Context, s settings) error {
 	read := api{lio: lioReader{root: s.configfs}, poolID: s.poolID, nics: systemNICs, extents: fileExtents}
 	read.s3 = s3Config{settings: s.s3Settings, dir: s.s3Dir}
 	var wr *writer
-	if s.writeRoles != "" {
+	if s.writeRoles != "" || s.csiAddr != "" {
 		wr = &writer{
 			read: read, lio: helper{python: pythonPath, script: s.helper}, audit: rec,
-			lunDir: s.lunDir, roles: strings.Split(s.writeRoles, ","), checkDir: checkLUNDir, clone: reflinkCopy, free: freeBytes,
+			lunDir: s.lunDir, roles: roleList(s.writeRoles), checkDir: checkLUNDir, clone: reflinkCopy, free: freeBytes,
 		}
 	}
 	work, stopWork := context.WithCancel(ctx)
@@ -256,22 +274,39 @@ func run(ctx context.Context, s settings) error {
 		stopWork()
 		<-scheduler
 	}()
-	srv := newServer(s.addr, rec, read, wr)
-	failed := make(chan error, 1)
-	go func() { failed <- srv.ListenAndServe() }()
-	log.Printf("INFO listening on %s, reading %s, recording to %s, write roles %q", s.addr, s.configfs, s.recordPath, s.writeRoles)
+	servers := []*http.Server{newServer(s.addr, rec, read, wr)}
+	if s.csiAddr != "" {
+		token, err := loadToken(s.csiToken)
+		if err != nil {
+			return err
+		}
+		servers = append(servers, newCSIServer(s.csiAddr, csiAPI{wr: wr, base: s.csiIQNBase, token: token}))
+	}
+	log.Printf("INFO listening on %s, reading %s, recording to %s, write roles %q, CSI API on %q", s.addr, s.configfs, s.recordPath, s.writeRoles, s.csiAddr)
+	return serve(ctx, servers)
+}
 
+// serve runs the servers until ctx is cancelled or one of them fails, then
+// shuts them all down within five seconds.
+func serve(ctx context.Context, servers []*http.Server) error {
+	failed := make(chan error, len(servers))
+	for _, srv := range servers {
+		go func() { failed <- srv.ListenAndServe() }()
+	}
+	var result error
 	select {
 	case err := <-failed:
-		return fmt.Errorf("serve: %w", err)
+		result = fmt.Errorf("serve: %w", err)
 	case <-ctx.Done():
 	}
 	stop, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	if err := srv.Shutdown(stop); err != nil {
-		return fmt.Errorf("shutdown: %w", err)
+	for _, srv := range servers {
+		if err := srv.Shutdown(stop); err != nil && result == nil {
+			result = fmt.Errorf("shutdown: %w", err)
+		}
 	}
-	return nil
+	return result
 }
 
 // main parses the flags and runs the service until SIGINT or SIGTERM.
@@ -284,6 +319,9 @@ func main() {
 	flag.StringVar(&s.writeRoles, "write-roles", "", "comma-separated UniFi OS roles allowed to change LIO; empty keeps the service read-only")
 	flag.StringVar(&s.lunDir, "lun-dir", "/mnt/iscsi", "mounted directory that holds the LUN images")
 	flag.StringVar(&s.helper, "helper", "/persistent/unas-iscsi/ui/lio_apply.py", "rtslib script that applies the changes")
+	flag.StringVar(&s.csiAddr, "csi-listen", "", "loopback address of the API of the Kubernetes CSI driver; empty disables it")
+	flag.StringVar(&s.csiToken, "csi-token-file", "", "private file that holds the token of the CSI driver")
+	flag.StringVar(&s.csiIQNBase, "csi-iqn-base", "iqn.2026-12.lan.unas", "IQN prefix of the targets of the Kubernetes volumes")
 	flag.StringVar(&s.s3Settings, "s3-settings", "/persistent/unas-iscsi/settings.env", "settings file that names the shared drive, the port and the hosts of the S3 server")
 	flag.StringVar(&s.s3Dir, "s3-dir", "/persistent/unas-iscsi/s3", "directory where s3-install.sh keeps the certificate and the key pairs of the S3 server")
 	flag.Parse()
