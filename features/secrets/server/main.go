@@ -9,6 +9,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"log"
@@ -62,6 +63,7 @@ func newHandler(a api, readRoles []string) http.Handler {
 	guarded.HandleFunc("POST "+apiPrefix+"tickets", postCall(a.issueTicket))
 	guarded.HandleFunc("POST "+apiPrefix+"delete", postCall(a.deleteSecret))
 	guarded.HandleFunc("GET "+apiPrefix+"frame", a.frameGet)
+	guarded.HandleFunc("GET "+apiPrefix+"backup", a.backup)
 	guarded.HandleFunc(apiPrefix, notFound)
 	root := http.NewServeMux()
 	root.HandleFunc(apiPrefix+"frame/save", a.frameSave)
@@ -94,11 +96,10 @@ func run(ctx context.Context, s settings) error {
 	if err != nil {
 		return err
 	}
-	token, err := loadBaoToken(s.baoTokenFile)
+	a, err := newAPI(s)
 	if err != nil {
 		return err
 	}
-	a := api{bao: newBaoClient(s.baoAddr, s.mount, token), tickets: newTicketBook(time.Now)}
 	srv := &http.Server{
 		Addr:              s.listen,
 		Handler:           newHandler(a, roles),
@@ -109,6 +110,27 @@ func run(ctx context.Context, s settings) error {
 	}
 	log.Printf("INFO listening on %s, vault %s, mount %s, read roles %q", s.listen, s.baoAddr, s.mount, s.readRoles)
 	return serve(ctx, srv)
+}
+
+// newAPI builds the API from the settings. Without the key of the vault the service starts locked: the
+// vault cannot run, the token is not read (it may be lost with the key), and a restore brings both back.
+func newAPI(s settings) (api, error) {
+	a := api{tickets: newTicketBook(time.Now), keyFile: s.keyFile, restoreDir: s.restoreDir}
+	if s.keyFile != "" {
+		if _, err := os.Stat(s.keyFile); errors.Is(err, os.ErrNotExist) {
+			a.locked = true
+			a.bao = newBaoClient(s.baoAddr, s.mount, "")
+			log.Printf("INFO locked: the key of the vault is missing, waiting for a backup to restore")
+			return a, nil
+		}
+	}
+	token, err := loadBaoToken(s.baoTokenFile)
+	if err != nil {
+		return api{}, err
+	}
+	a.token = token
+	a.bao = newBaoClient(s.baoAddr, s.mount, token)
+	return a, nil
 }
 
 // serve runs srv until ctx is cancelled or it fails, then shuts it down within five seconds.
@@ -136,6 +158,8 @@ func main() {
 	flag.StringVar(&s.baoTokenFile, "bao-token-file", "", "private file (chmod 600) that holds the OpenBao token (required)")
 	flag.StringVar(&s.mount, "mount", "kv", "KV v2 mount name of OpenBao")
 	flag.StringVar(&s.readRoles, "read-roles", "owner", "comma-separated UniFi OS roles allowed to use the service, for reads and changes")
+	flag.StringVar(&s.keyFile, "key-file", "", "key file that opens the vault, carried by a backup; with -restore-dir, or neither")
+	flag.StringVar(&s.restoreDir, "restore-dir", "", "directory where an uploaded backup is left for the root helper of the NAS")
 	flag.Parse()
 
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

@@ -23,6 +23,13 @@ const (
 type api struct {
 	bao     *baoClient
 	tickets *ticketBook
+	// token is the token of the service in the vault, which a backup carries; keyFile and restoreDir are
+	// the settings of the same names. locked: the key was missing when the service started, so the
+	// vault cannot run and the only thing the page may do is restore a backup.
+	token      string
+	keyFile    string
+	restoreDir string
+	locked     bool
 }
 
 // apiError is a refusal of the service with its HTTP status and error code.
@@ -97,8 +104,13 @@ type deleteResponse struct {
 	Deleted bool `json:"deleted"`
 }
 
-// status answers the state of the vault: running, sealed or stopped. It needs no CSRF token.
+// status answers the state of the vault: running, sealed, stopped, or locked while its key is missing.
+// It needs no CSRF token.
 func (a api) status(w http.ResponseWriter, req *http.Request) {
+	if a.locked {
+		writeJSON(w, http.StatusOK, statusResponse{State: "locked"})
+		return
+	}
 	out := statusResponse{State: "stopped"}
 	info, err := a.bao.SealStatus(req.Context())
 	switch {
@@ -199,8 +211,13 @@ func (a api) checkTicket(ctx context.Context, in ticketRequest) error {
 		return err
 	case "save":
 		return validName(in.Name)
+	case "backup", "restore":
+		if in.Name != "" || in.MustBeNew {
+			return invalid("a backup or restore ticket takes no name and no mustBeNew")
+		}
+		return a.backupTicket(in.Action)
 	}
-	return invalid("action must be view, compose, edit or save")
+	return invalid("action must be view, compose, edit, save, backup or restore")
 }
 
 // deleteSecret removes every version and the metadata of a secret, and journals the deletion.

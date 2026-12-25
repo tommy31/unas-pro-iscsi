@@ -91,7 +91,10 @@ func (tb *ticketBook) spendForSave(raw string) (ticket, error) {
 	if len(tb.refused) >= refusalsPerMinute {
 		return ticket{}, errRefusalLimit
 	}
-	t, err := tb.spend(raw, "", "save")
+	t, err := tb.spend(raw, "", "")
+	if err == nil && t.action != "save" && t.action != "restore" {
+		err = errTicketInvalid
+	}
 	if err != nil {
 		tb.refused = append(tb.refused, now)
 		return ticket{}, err

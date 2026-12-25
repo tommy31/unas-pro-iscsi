@@ -93,6 +93,8 @@ html.line button { border: 0; border-radius: 0; padding: 0; line-height: 20px; }
     // The field is as high as a one-line field of Drive and grows with what is typed, up to its limit.
     var fit = function () { value.style.height = "auto"; value.style.height = value.scrollHeight + "px"; };
     value.addEventListener("input", reportFilled);
+    // A file field tells of its file with "change".
+    value.addEventListener("change", reportFilled);
     value.addEventListener("input", fit);
     fit();
     reportFilled();
@@ -134,6 +136,15 @@ html.line button { border: 0; border-radius: 0; padding: 0; line-height: 20px; }
 <input type="hidden" name="theme" value="{{.Theme}}">
 <label class="label" for="value">Value*</label>
 <textarea id="value" name="value" rows="1" aria-label="Value">{{.Value}}</textarea>
+{{if .Error}}<p class="error" role="alert" data-event="refused">{{.Error}}</p>{{end}}
+</form>
+{{template "foot" .}}{{end}}
+
+{{define "restore"}}{{template "head" .}}
+<form id="field" method="post" action="frame/save" enctype="multipart/form-data">
+<input type="hidden" name="theme" value="{{.Theme}}">
+<label class="label" for="value">Backup file*</label>
+<input id="value" name="bundle" type="file" accept="application/json,.json" aria-label="Backup file">
 {{if .Error}}<p class="error" role="alert" data-event="refused">{{.Error}}</p>{{end}}
 </form>
 {{template "foot" .}}{{end}}

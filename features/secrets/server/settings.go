@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net"
 	"net/url"
+	"path/filepath"
 	"strings"
 )
 
@@ -15,6 +16,10 @@ type settings struct {
 	baoTokenFile string
 	mount        string
 	readRoles    string
+	// keyFile is the key that opens the vault and restoreDir where an uploaded backup is left for the
+	// root helper of the NAS. Both empty: the service offers no backup and no restore.
+	keyFile    string
+	restoreDir string
 }
 
 // validate rejects the settings the service cannot run with.
@@ -31,8 +36,21 @@ func (s settings) validate() error {
 	if !mountPattern.MatchString(s.mount) {
 		return fmt.Errorf("-mount %.64q: 1 to 63 letters, digits, '_' or '-', starting with a letter or digit", s.mount)
 	}
-	_, err := roleList(s.readRoles)
-	return err
+	if _, err := roleList(s.readRoles); err != nil {
+		return err
+	}
+	return s.validateBackup()
+}
+
+// validateBackup accepts -key-file and -restore-dir together or not at all, as absolute paths.
+func (s settings) validateBackup() error {
+	if (s.keyFile == "") != (s.restoreDir == "") {
+		return errors.New("-key-file and -restore-dir go together: give both or none")
+	}
+	if s.keyFile != "" && (!filepath.IsAbs(s.keyFile) || !filepath.IsAbs(s.restoreDir)) {
+		return errors.New("-key-file and -restore-dir must be absolute paths")
+	}
+	return nil
 }
 
 // loopbackAddr rejects a listen address that is not a loopback IP: the service
