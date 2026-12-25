@@ -1,0 +1,291 @@
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+const (
+	testBaoToken = "bao-test-token"
+	testCSRF     = "csrf-test-token"
+	testUser     = "alice"
+	bodyMarker   = "OPENBAO-RAW-BODY-MARKER"
+	stamp        = "2026-12-25T10:00:00.123456789Z"
+)
+
+// fakeSecret holds the versions of one secret of the fake vault, the newest last.
+type fakeSecret struct {
+	versions []map[string]any
+}
+
+// fakeBao serves the KV v2 routes of OpenBao over httptest, with switches for the failures under test.
+type fakeBao struct {
+	mu      sync.Mutex
+	secrets map[string]*fakeSecret
+	sealed  bool
+	refuse  bool
+	server  *httptest.Server
+}
+
+// newFakeBao starts a fake vault that closes with the test.
+func newFakeBao(t *testing.T) *fakeBao {
+	t.Helper()
+	f := &fakeBao{secrets: map[string]*fakeSecret{}}
+	f.server = httptest.NewServer(f)
+	t.Cleanup(f.server.Close)
+	return f
+}
+
+// put stores a secret with one version per map; it is setup, before any call.
+func (f *fakeBao) put(path string, versions ...map[string]any) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.secrets[path] = &fakeSecret{versions: versions}
+}
+
+// versionCount returns how many versions the secret at path has.
+func (f *fakeBao) versionCount(path string) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if s := f.secrets[path]; s != nil {
+		return len(s.versions)
+	}
+	return 0
+}
+
+// ServeHTTP answers the routes the service uses; a wrong token is refused.
+func (f *fakeBao) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if r.Header.Get("X-Vault-Token") != testBaoToken {
+		writeRaw(w, http.StatusForbidden)
+		return
+	}
+	if r.URL.Path == "/v1/sys/seal-status" {
+		writeJSONRaw(w, map[string]any{"sealed": f.sealed, "version": "2.7.4"})
+		return
+	}
+	switch {
+	case f.refuse:
+		writeRaw(w, http.StatusForbidden)
+	case f.sealed:
+		writeRaw(w, http.StatusServiceUnavailable)
+	case strings.HasPrefix(r.URL.Path, "/v1/kv/metadata/"):
+		f.metadataRoute(w, r, strings.TrimPrefix(r.URL.Path, "/v1/kv/metadata/"))
+	case strings.HasPrefix(r.URL.Path, "/v1/kv/data/"):
+		f.dataRoute(w, r, strings.TrimPrefix(r.URL.Path, "/v1/kv/data/"))
+	default:
+		writeRaw(w, http.StatusNotFound)
+	}
+}
+
+// metadataRoute answers LIST, GET and DELETE on the metadata of a path.
+func (f *fakeBao) metadataRoute(w http.ResponseWriter, r *http.Request, path string) {
+	secret := f.secrets[path]
+	switch {
+	case r.Method == "LIST":
+		f.list(w, path)
+	case r.Method == http.MethodGet && secret == nil:
+		writeRaw(w, http.StatusNotFound)
+	case r.Method == http.MethodGet:
+		writeJSONRaw(w, metadataOf(secret))
+	case r.Method == http.MethodDelete:
+		delete(f.secrets, path)
+		w.WriteHeader(http.StatusNoContent)
+	default:
+		w.WriteHeader(http.StatusMethodNotAllowed)
+	}
+}
+
+// dataRoute answers GET (latest version) and POST (new version) on the data of a path.
+func (f *fakeBao) dataRoute(w http.ResponseWriter, r *http.Request, path string) {
+	switch r.Method {
+	case http.MethodGet:
+		f.readLatest(w, path)
+	case http.MethodPost:
+		f.writeVersion(w, r, path)
+	default:
+		w.WriteHeader(http.StatusMethodNotAllowed)
+	}
+}
+
+// readLatest answers the data of the newest version of a secret.
+func (f *fakeBao) readLatest(w http.ResponseWriter, path string) {
+	secret := f.secrets[path]
+	if secret == nil || len(secret.versions) == 0 {
+		writeRaw(w, http.StatusNotFound)
+		return
+	}
+	writeJSONRaw(w, map[string]any{"data": map[string]any{"data": secret.versions[len(secret.versions)-1]}})
+}
+
+// writeVersion appends the data of the body as a new version of a secret.
+func (f *fakeBao) writeVersion(w http.ResponseWriter, r *http.Request, path string) {
+	var in struct {
+		Data map[string]any `json:"data"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+		writeRaw(w, http.StatusBadRequest)
+		return
+	}
+	if f.secrets[path] == nil {
+		f.secrets[path] = &fakeSecret{}
+	}
+	f.secrets[path].versions = append(f.secrets[path].versions, in.Data)
+	writeJSONRaw(w, map[string]any{"data": map[string]any{"version": len(f.secrets[path].versions)}})
+}
+
+// list answers the keys directly under folder: folders end with "/". A folder with no secret is a 404.
+func (f *fakeBao) list(w http.ResponseWriter, folder string) {
+	seen := map[string]bool{}
+	for path := range f.secrets {
+		rest, ok := strings.CutPrefix(path, folder)
+		if !ok {
+			continue
+		}
+		if name, _, nested := strings.Cut(rest, "/"); nested {
+			seen[name+"/"] = true
+		} else {
+			seen[name] = true
+		}
+	}
+	if len(seen) == 0 {
+		writeRaw(w, http.StatusNotFound)
+		return
+	}
+	keys := make([]string, 0, len(seen))
+	for key := range seen {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	writeJSONRaw(w, map[string]any{"data": map[string]any{"keys": keys}})
+}
+
+// metadataOf builds the metadata answer of KV v2 for a secret.
+func metadataOf(s *fakeSecret) map[string]any {
+	versions := map[string]any{}
+	for i := range s.versions {
+		versions[strconv.Itoa(i+1)] = map[string]any{"created_time": stamp, "deletion_time": "", "destroyed": false}
+	}
+	return map[string]any{"data": map[string]any{
+		"created_time": stamp, "updated_time": stamp,
+		"current_version": len(s.versions), "versions": versions,
+	}}
+}
+
+// writeRaw answers a status with an OpenBao-like body that carries a marker: it must never reach a client.
+func writeRaw(w http.ResponseWriter, status int) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	fmt.Fprintf(w, `{"errors":["%s"]}`, bodyMarker)
+}
+
+// writeJSONRaw answers 200 with a JSON document.
+func writeJSONRaw(w http.ResponseWriter, value any) {
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(value)
+}
+
+// fakeClock is a clock the test moves by hand.
+type fakeClock struct{ now time.Time }
+
+// Now returns the time of the clock.
+func (c *fakeClock) Now() time.Time { return c.now }
+
+// newTestHandler serves the routes of the service over fake, with a clock the test moves.
+func newTestHandler(t *testing.T, f *fakeBao) (http.Handler, *fakeClock) {
+	t.Helper()
+	clock := &fakeClock{now: time.Date(2026, 12, 25, 10, 0, 0, 0, time.UTC)}
+	a := api{bao: newBaoClient(f.server.URL, "kv", testBaoToken), tickets: newTicketBook(clock.Now), folder: "k8s"}
+	return newHandler(a, []string{"owner"}), clock
+}
+
+// authed builds a request of an owner with a matching CSRF pair.
+func authed(method, target, body string) *http.Request {
+	req := httptest.NewRequest(method, target, strings.NewReader(body))
+	req.Header.Set("X-UserId", testUser)
+	req.Header.Set("X-UserRole", "owner")
+	req.Header.Set("X-Expected-Csrf-Token", testCSRF)
+	req.Header.Set("X-Provided-Csrf-Token", testCSRF)
+	return req
+}
+
+// authedJSON builds an authed POST of the JSON API with the value as its body.
+func authedJSON(t *testing.T, target string, value any) *http.Request {
+	t.Helper()
+	raw, err := json.Marshal(value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := authed(http.MethodPost, target, string(raw))
+	req.Header.Set("Content-Type", "application/json")
+	return req
+}
+
+// deliver runs one request through the handler and returns the answer.
+func deliver(h http.Handler, req *http.Request) *httptest.ResponseRecorder {
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	return rec
+}
+
+// ticketFor asks the service for a ticket of action on path and returns its raw value.
+func ticketFor(t *testing.T, h http.Handler, action, path string) string {
+	t.Helper()
+	rec := deliver(h, authedJSON(t, apiPrefix+"tickets", map[string]string{"action": action, "path": path}))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("ticket %s %s: status %d: %s", action, path, rec.Code, rec.Body)
+	}
+	var out ticketResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		t.Fatal(err)
+	}
+	return out.Ticket
+}
+
+// frameGet asks the frame of a ticket for a theme.
+func frameGet(h http.Handler, ticket, theme string) *httptest.ResponseRecorder {
+	q := url.Values{"ticket": {ticket}, "theme": {theme}}
+	return deliver(h, authed(http.MethodGet, apiPrefix+"frame?"+q.Encode(), ""))
+}
+
+// framePost sends an edit form: ticket, theme and the key and value pairs in order.
+func framePost(h http.Handler, ticket, theme string, pairs ...string) *httptest.ResponseRecorder {
+	form := url.Values{"ticket": {ticket}, "theme": {theme}}
+	for i := 0; i+1 < len(pairs); i += 2 {
+		form.Add("key", pairs[i])
+		form.Add("value", pairs[i+1])
+	}
+	req := authed(http.MethodPost, apiPrefix+"frame", form.Encode())
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	return deliver(h, req)
+}
+
+// journal collects the log lines of a test.
+type journal struct {
+	mu  sync.Mutex
+	buf strings.Builder
+}
+
+// Write appends a log line to the journal.
+func (j *journal) Write(p []byte) (int, error) {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	return j.buf.Write(p)
+}
+
+// String returns every line logged so far.
+func (j *journal) String() string {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	return j.buf.String()
+}
