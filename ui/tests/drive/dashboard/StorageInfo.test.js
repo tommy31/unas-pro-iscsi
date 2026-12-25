@@ -9,7 +9,7 @@ const { React, jsxRuntime, nas, load, marks, settle } = require("../../stand-ins
 const { FILES, METRICS, withMetrics, poolRow, storageInfo, show, texts, markedBy, ofDashboard } = require("./stand-ins.js");
 
 const FILE = FILES.hosts;
-const ADDRESS = "/proxy/drive/api/v2/iscsi/ext/metrics";
+const ADDRESS = "/proxy/drive/api/v2/iscsi/ext/metrics?range=1d";
 
 test("the row comes after the row \"Usage\" and before the throughput: the hosts connected, of those expected", async () => {
   const { state, errors } = load({ nas: nas(withMetrics()) });
@@ -39,7 +39,7 @@ test("a NAS without the kit gets no row, and is not asked again", async () => {
     const server = nas({});
     load({ nas: server });
     const drawn = await show(storageInfo());
-    mock.timers.tick(15000);
+    mock.timers.tick(90000);
     await settle();
     assert.deepEqual(texts(drawn), ["Status | Healthy", "RAID | RAID 5", "Usage | 2 TB / 8 TB", "Throughput"]);
     assert.deepEqual(server.asked.filter((address) => address === ADDRESS), [ADDRESS]);
@@ -48,7 +48,7 @@ test("a NAS without the kit gets no row, and is not asked again", async () => {
   }
 });
 
-test("the metrics are read once for all that is drawn, and again every 5 seconds while it is drawn", async () => {
+test("the metrics are read once for all that is drawn, and again every 30 seconds while it is drawn, for the range of a day", async () => {
   mock.timers.enable({ apis: ["setInterval"] });
   try {
     const server = nas(withMetrics());
@@ -59,7 +59,10 @@ test("the metrics are read once for all that is drawn, and again every 5 seconds
     assert.equal(read(), 1);
     assert.equal(texts(second)[3], "kit:iSCSI Hosts | 1 / 2 Connected");
     globalThis.fetch = nas(withMetrics({ ...METRICS, hosts: { connected: 2, expected: 2 } })).fetch;
-    mock.timers.tick(5000);
+    mock.timers.tick(29000);
+    await settle();
+    assert.equal(texts(first)[3], "kit:iSCSI Hosts | 1 / 2 Connected");
+    mock.timers.tick(1000);
     await settle();
     assert.deepEqual([texts(first)[3], texts(second)[3]], ["kit:iSCSI Hosts | 2 / 2 Connected", "kit:iSCSI Hosts | 2 / 2 Connected"]);
   } finally {
@@ -68,10 +71,10 @@ test("the metrics are read once for all that is drawn, and again every 5 seconds
 });
 
 test("metrics the NAS fails to give show on the row, in the state of the file that reads them and in the console", async () => {
-  const { state, errors } = load({ nas: nas({ "ext/metrics": { status: 500 } }) });
+  const { state, errors } = load({ nas: nas({ "ext/metrics?range=1d": { status: 500 } }) });
   assert.equal(texts(await show(storageInfo()))[3], "kit:iSCSI Hosts | Unavailable");
-  assert.equal(state.files[FILES.metrics].error, "metrics not read: ext/metrics answers HTTP 500");
-  assert.deepEqual(ofDashboard(errors), ["unas-pro-kit: drive/dashboard/IscsiMetrics: metrics not read: ext/metrics answers HTTP 500"]);
+  assert.equal(state.files[FILES.metrics].error, "metrics not read: ext/metrics?range=1d answers HTTP 500");
+  assert.deepEqual(ofDashboard(errors), ["unas-pro-kit: drive/dashboard/IscsiMetrics: metrics not read: ext/metrics?range=1d answers HTTP 500"]);
 });
 
 test("rows without the row \"Usage\", a row made another way, and other fragments stay as Drive created them", async () => {

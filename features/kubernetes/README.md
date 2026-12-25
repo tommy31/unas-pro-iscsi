@@ -30,6 +30,7 @@ ExecStart=/persistent/unas-iscsi/ui/unas-iscsid \
     -write-roles owner \
     -lun-dir /mnt/iscsi \
     -helper /persistent/unas-iscsi/ui/lio_apply.py \
+    -throughput-file /persistent/unas-iscsi/ui/throughput.json \
     -csi-listen 127.0.0.1:16091 \
     -csi-token-file /persistent/unas-iscsi/csi-token
 ```

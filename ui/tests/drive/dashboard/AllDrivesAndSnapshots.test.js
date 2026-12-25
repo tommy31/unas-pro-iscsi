@@ -46,6 +46,6 @@ test("a NAS without a LUN says so", async () => {
 });
 
 test("metrics the NAS fails to give show on the card", async () => {
-  load({ nas: nas({ "ext/metrics": { status: 500 } }) });
-  assert.equal(await cardText(), "LUNs & Snapshots | The NAS does not give the space of the LUNs: ext/metrics answers HTTP 500");
+  load({ nas: nas({ "ext/metrics?range=1d": { status: 500 } }) });
+  assert.equal(await cardText(), "LUNs & Snapshots | The NAS does not give the space of the LUNs: ext/metrics?range=1d answers HTTP 500");
 });

@@ -492,6 +492,13 @@ Object.assign(MODULES, {
     // displayName:"styles__Title" displayName:"styles__ReadLikeText" displayName:"styles__WriteLikeText"
     module.exports = { pK: Card, uw: named("styles__DashboardCardHeader", "header"), hE: named("styles__Title", "h2"), jP: named("styles__ReadLikeText", "span"), mc: named("styles__WriteLikeText", "span"), e2: { Aqua: "color-aqua-06" } };
   },
+  90152: function (module) {
+    // The choice between a few things of Drive: displayName="QuickFilter_Default". It draws one
+    // button for each thing, pressed when it is selected.
+    const Tabs = (props) => host("nav", null, props.tabs.map((tab) => host("button", { key: tab.id, "aria-pressed": props.selectedTabs.has(tab.id), onClick: () => props.onTabSelect(tab.id) }, tab.label)));
+    Tabs.displayName="QuickFilter_Default";
+    module.exports = { A: Tabs };
+  },
   90151: function (module) {
     // Another source file of Drive that names a title the same way: displayName:"styles__Title"
     module.exports = { A: named("styles__Title", "h3") };

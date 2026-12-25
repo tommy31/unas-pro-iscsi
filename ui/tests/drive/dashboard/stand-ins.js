@@ -15,15 +15,17 @@ const FILES = {
 const GIB = 1024 ** 3;
 const TIB = 1024 ** 4;
 const MESSAGES = { "dashboard.pool.label.status": "Status", "dashboard.pool.label.raidType": "RAID", "dashboard.pool.label.usage": "Usage" };
-// What the ext/metrics of a NAS with one host connected of two, and two LUNs, answers.
+// What the ext/metrics of a NAS with one host connected of two, and two LUNs, answers for the
+// range of a day, which the dashboard asks for first.
 const METRICS = {
   hosts: { connected: 1, expected: 2 },
   throughput: {
-    intervalSeconds: 5,
+    range: "1d",
+    intervalSeconds: 600,
     points: [
-      { at: "2026-12-24T12:00:00Z", readBytesPerSecond: 1048576, writeBytesPerSecond: 0 },
-      { at: "2026-12-24T12:00:05Z", readBytesPerSecond: 2097152, writeBytesPerSecond: 524288 },
-      { at: "2026-12-24T12:00:10Z", readBytesPerSecond: 3145728, writeBytesPerSecond: 1048576 },
+      { at: "2026-12-24T11:40:00Z", readBytesPerSecond: 1048576, writeBytesPerSecond: 0 },
+      { at: "2026-12-24T11:50:00Z", readBytesPerSecond: 2097152, writeBytesPerSecond: 524288 },
+      { at: "2026-12-24T12:00:00Z", readBytesPerSecond: 3145728, writeBytesPerSecond: 1048576 },
     ],
   },
   space: {
@@ -35,9 +37,9 @@ const METRICS = {
   },
 };
 
-// Returns the answers of a NAS that gives these metrics.
+// Returns the answers of a NAS that gives these metrics for the range of a day.
 function withMetrics(metrics = METRICS) {
-  return { "ext/metrics": { status: 200, body: metrics } };
+  return { "ext/metrics?range=1d": { status: 200, body: metrics } };
 }
 
 // Returns a stand-in for a styled component of Drive, with the name Drive gives it: it draws a tag

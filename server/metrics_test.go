@@ -5,10 +5,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -37,6 +39,7 @@ func newMetricsSetup(t *testing.T) *metricsSetup {
 		extents: func(context.Context, string) ([]extent, error) { return nil, nil },
 		volume:  func(string) (uint64, uint64, error) { return 1000, 400, nil },
 		now:     func() time.Time { return s.at },
+		history: newHistory(),
 	}
 	return s
 }
@@ -45,8 +48,8 @@ func newMetricsSetup(t *testing.T) *metricsSetup {
 func (s *metricsSetup) session(t *testing.T, host, read, write string) {
 	t.Helper()
 	stats := filepath.Join(s.root, "iscsi", testTarget, portalGroup, "acls", host, sessionStats)
-	put(t, filepath.Join(stats, "txdata_octets"), read)
-	put(t, filepath.Join(stats, "rxdata_octets"), write)
+	put(t, filepath.Join(stats, "txdata_octs"), read)
+	put(t, filepath.Join(stats, "rxdata_octs"), write)
 }
 
 // step moves the clock and takes one sample.
@@ -58,70 +61,206 @@ func (s *metricsSetup) step(t *testing.T, elapsed time.Duration) {
 	}
 }
 
-// read asks the route for the metrics.
+// read asks the route for the metrics, with the default range.
 func (s *metricsSetup) read(t *testing.T) (int, metricsJSON) {
+	t.Helper()
+	status, got, _ := s.readRange(t, "")
+	return status, got
+}
+
+// readRange asks the route for the metrics with that query, and also
+// returns the answer as it came.
+func (s *metricsSetup) readRange(t *testing.T, query string) (int, metricsJSON, string) {
 	t.Helper()
 	a := api{lio: s.m.lio, poolID: testPool, nics: oneNIC, metrics: s.m}
 	srv := httptest.NewServer(newServer("127.0.0.1:0", &recorder{out: &bytes.Buffer{}, now: fixedNow}, a, nil).Handler)
 	defer srv.Close()
-	status, body := do(t, srv, http.MethodGet, metricsRoute, "", testUser)
+	status, body := do(t, srv, http.MethodGet, metricsRoute+query, "", testUser)
 	var got metricsJSON
 	if status == http.StatusOK {
 		if err := json.Unmarshal([]byte(body), &got); err != nil {
 			t.Fatalf("answer %q: %v", body, err)
 		}
 	}
-	return status, got
+	return status, got, body
 }
 
-// TestThroughputSamples checks the rate of each step: the first sample gives
-// no point, a new session and a counter that went down count for nothing,
-// and a closed session is left out.
+// TestThroughputSamples checks the rate of each reading and their mean in
+// a point: the first reading gives nothing, a new session and a counter
+// that went down count for nothing, and a closed session is left out.
 func TestThroughputSamples(t *testing.T) {
 	s := newMetricsSetup(t)
 	s.session(t, testHost, "", "")
 	s.step(t, sampleEvery)
-	if len(s.m.points) != 0 {
-		t.Fatalf("first sample: got %v, want no point", s.m.points)
+	if got := s.m.history["1h"].recent(s.at); len(got) != 0 {
+		t.Fatalf("first reading: got %v, want no point", got)
 	}
 	s.session(t, testHost, "1000", "500")
 	s.step(t, sampleEvery) // session just opened: nothing to compare with
 	s.session(t, testHost, "6000", "1500")
 	s.session(t, "iqn.2026-12.lan.example:other", "70000", "70000")
-	s.step(t, sampleEvery)
+	s.step(t, sampleEvery)                // 1000 B/s read, 200 B/s written
 	s.session(t, testHost, "100", "2500") // reconnected: the read counter restarted
-	s.step(t, 10*time.Second)
+	s.step(t, 10*time.Second)             // 100 B/s written
 	s.session(t, testHost, "", "")
 	s.step(t, sampleEvery)
-	want := []throughputPointJSON{
-		{"2026-12-24T12:00:10Z", 0, 0},
-		{"2026-12-24T12:00:15Z", 1000, 200},
-		{"2026-12-24T12:00:25Z", 0, 100},
-		{"2026-12-24T12:00:30Z", 0, 0},
+	// The mean of the readings of :10, :15 and :25, then the point in progress.
+	want := []throughputPointJSON{{"2026-12-24T12:00:00Z", 333, 100}, {"2026-12-24T12:00:30Z", 0, 0}}
+	if got := s.m.history["1h"].recent(s.at); !reflect.DeepEqual(got, want) {
+		t.Errorf("got %v, want %v", got, want)
 	}
-	if len(s.m.points) != len(want) {
-		t.Fatalf("got %v, want %v", s.m.points, want)
-	}
-	for i, point := range s.m.points {
-		if point != want[i] {
-			t.Errorf("point %d: got %v, want %v", i, point, want[i])
+}
+
+// TestThroughputRanges checks, for each range, the time one point covers,
+// the number of points kept, and that a point older than the range is left out.
+func TestThroughputRanges(t *testing.T) {
+	for _, span := range throughputRanges {
+		s := newMetricsSetup(t)
+		start := s.at
+		for filled := 0; filled < span.points+5; filled++ {
+			s.m.history.add(start.Add(time.Duration(filled)*span.bucket), 100, 50)
+		}
+		s.at = start.Add(time.Duration(span.points+4) * span.bucket)
+		query := "?range=" + span.name
+		if span.name == throughputRanges[0].name {
+			query = "" // the default range
+		}
+		status, got, _ := s.readRange(t, query)
+		points := got.Throughput.Points
+		if status != http.StatusOK || got.Throughput.Range != span.name || got.Throughput.IntervalSeconds != int(span.bucket/time.Second) {
+			t.Fatalf("%s: got %d, range %q every %d s", span.name, status, got.Throughput.Range, got.Throughput.IntervalSeconds)
+		}
+		if len(points) != span.points || points[len(points)-1] != (throughputPointJSON{s.at.Format(time.RFC3339), 100, 50}) {
+			t.Errorf("%s: got %d points ending with %v, want %d ending at %s", span.name, len(points), points[len(points)-1], span.points, s.at.Format(time.RFC3339))
+		}
+		// Half the range later, with no new reading, the older half is gone:
+		// the finished points of the other half stay, with the one in progress.
+		s.at = s.at.Add(time.Duration(span.points/2) * span.bucket)
+		if _, got, _ := s.readRange(t, "?range="+span.name); len(got.Throughput.Points) != span.points/2+1 {
+			t.Errorf("%s, half a range later: got %d points, want %d", span.name, len(got.Throughput.Points), span.points/2+1)
 		}
 	}
 }
 
-// TestThroughputKeepsTenMinutes checks that the oldest points are dropped.
-func TestThroughputKeepsTenMinutes(t *testing.T) {
+// TestThroughputRangeRefused checks that a range the service does not keep
+// is refused.
+func TestThroughputRangeRefused(t *testing.T) {
 	s := newMetricsSetup(t)
-	for range samplePoints + 5 {
-		s.step(t, sampleEvery)
+	for _, query := range []string{"?range=1m", "?range=1H", "?range=1h%20", "?range=1h&range=1d"} {
+		status, _, body := s.readRange(t, query)
+		if query == "?range=1h&range=1d" {
+			// The first value counts, as for every query of the API.
+			if status != http.StatusOK {
+				t.Errorf("%s: got %d, want 200", query, status)
+			}
+			continue
+		}
+		if status != http.StatusBadRequest || !strings.Contains(body, `"code":"ErrBadRequest"`) || !strings.Contains(body, "range must be 1h, 1d or 1w") {
+			t.Errorf("%s: got %d %s", query, status, body)
+		}
 	}
-	_, got := s.read(t)
-	points := got.Throughput.Points
-	if len(points) != samplePoints || got.Throughput.IntervalSeconds != 5 {
-		t.Fatalf("got %d points every %d s, want %d every 5 s", len(points), got.Throughput.IntervalSeconds, samplePoints)
+}
+
+// TestThroughputHistoryKept checks that the history is written when a
+// ten-minute point is finished, for the service only and with no draft
+// left, and that a service that starts again finds it.
+func TestThroughputHistoryKept(t *testing.T) {
+	s := newMetricsSetup(t)
+	dir := t.TempDir()
+	s.m.historyFile = filepath.Join(dir, "throughput.json")
+	s.session(t, testHost, "0", "0")
+	s.step(t, sampleEvery)
+	s.session(t, testHost, "5000", "2500")
+	s.step(t, sampleEvery)
+	if _, err := os.Stat(s.m.historyFile); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("before a ten-minute point is finished: got %v, want no file", err)
 	}
-	if last := points[samplePoints-1].At; last != s.at.Format(time.RFC3339) {
-		t.Errorf("last point at %s, want %s", last, s.at.Format(time.RFC3339))
+	s.step(t, 10*time.Minute)
+	info, err := os.Stat(s.m.historyFile)
+	if err != nil || info.Mode().Perm() != 0o600 {
+		t.Fatalf("history file: got %v, %v, want mode 0600", info, err)
+	}
+	if left, _ := os.ReadDir(dir); len(left) != 1 {
+		t.Errorf("got %d files next to the history, want the history alone", len(left))
+	}
+	kept, err := loadHistory(s.m.historyFile, s.at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, span := range throughputRanges {
+		want := []throughputPointJSON{}
+		if span.name != "1w" { // the hour of the week is still in progress
+			want = append(want, throughputPointJSON{"2026-12-24T12:00:00Z", 1000, 500})
+		}
+		if got := kept[span.name].recent(s.at); !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: got %v, want %v", span.name, got, want)
+		}
+	}
+	// The real clock is later than the points: the service keeps them.
+	if m := newMetrics(s.m.lio, s.m.historyFile); len(m.history["1d"].points) != 1 {
+		t.Errorf("a service that starts: got %v", m.history["1d"].points)
+	}
+}
+
+// TestThroughputHistoryRefused checks the files the service does not take
+// its history from, and that it then starts with an empty one.
+func TestThroughputHistoryRefused(t *testing.T) {
+	point := func(at string) string { return `{"at":"` + at + `","readBytesPerSecond":1,"writeBytesPerSecond":1}` }
+	many := strings.TrimSuffix(strings.Repeat(point("2026-12-24T11:00:00Z")+",", 169), ",")
+	cases := map[string]string{
+		"not JSON":       `{`,
+		"another format": `{"version":2,"series":{}}`,
+		"unknown field":  `{"version":1,"series":{},"extra":1}`,
+		"unknown range":  `{"version":1,"series":{"1m":[]}}`,
+		"too many":       `{"version":1,"series":{"1w":[` + many + `]}}`,
+		"not a time":     `{"version":1,"series":{"1h":[` + point("noon") + `]}}`,
+		"in the future":  `{"version":1,"series":{"1h":[` + point("2026-12-24T12:00:30Z") + `]}}`,
+		"off the grid":   `{"version":1,"series":{"1d":[` + point("2026-12-24T11:05:00Z") + `]}}`,
+		"out of order":   `{"version":1,"series":{"1h":[` + point("2026-12-24T11:00:30Z") + "," + point("2026-12-24T11:00:00Z") + `]}}`,
+		"negative":       `{"version":1,"series":{"1h":[{"at":"2026-12-24T11:00:00Z","readBytesPerSecond":-1,"writeBytesPerSecond":0}]}}`,
+	}
+	path := filepath.Join(t.TempDir(), "throughput.json")
+	for name, content := range cases {
+		put(t, path, content)
+		if kept, err := loadHistory(path, fixedNow()); err == nil {
+			t.Errorf("%s: got %v, want a refusal", name, kept)
+		}
+	}
+	put(t, path, cases["not JSON"])
+	if m := newMetrics(lioReader{}, path); len(m.history) != len(throughputRanges) || len(m.history["1h"].points) != 0 {
+		t.Errorf("a service that starts on a refused file: got %v", m.history)
+	}
+	if _, err := loadHistory(filepath.Dir(path), fixedNow()); err == nil {
+		t.Error("a directory in place of the file: want an error")
+	}
+	if m := newMetrics(lioReader{}, filepath.Join(filepath.Dir(path), "none.json")); len(m.history["1h"].points) != 0 {
+		t.Errorf("a service that starts without a file: got %v", m.history)
+	}
+	if m := newMetrics(lioReader{}, ""); m.save() != nil || len(m.history) != len(throughputRanges) {
+		t.Error("a service without a history file: want an empty history and nothing written")
+	}
+}
+
+// TestThroughputHistoryNotWritten checks that a history that cannot be
+// written is an error of the reading, and leaves no draft behind.
+func TestThroughputHistoryNotWritten(t *testing.T) {
+	s := newMetricsSetup(t)
+	dir := t.TempDir()
+	s.m.historyFile = filepath.Join(dir, "missing", "throughput.json")
+	s.step(t, sampleEvery)
+	s.step(t, sampleEvery)
+	s.at = s.at.Add(10 * time.Minute)
+	if err := s.m.sample(); err == nil || !strings.Contains(err.Error(), "write the throughput history") {
+		t.Errorf("no directory: got %v", err)
+	}
+	// A directory that holds something cannot be replaced by the history.
+	taken := filepath.Join(dir, "taken")
+	put(t, filepath.Join(taken, "kept"), "")
+	if err := saveHistory(taken, newHistory().stored()); err == nil {
+		t.Error("a directory in place of the file: want an error")
+	}
+	if left, _ := os.ReadDir(dir); len(left) != 1 {
+		t.Errorf("got %d entries, want the directory alone and no draft", len(left))
 	}
 }
 
@@ -139,13 +278,13 @@ func TestSessionCounterFailures(t *testing.T) {
 		t.Errorf("session closed between the reads: got %v, %v", found, err)
 	}
 	// A directory in place of a counter cannot be read.
-	if err := os.Remove(filepath.Join(stats, "rxdata_octets")); err != nil {
+	if err := os.Remove(filepath.Join(stats, "rxdata_octs")); err != nil {
 		t.Fatal(err)
 	}
 	if found, err := s.m.lio.sessionCounters(); err != nil || len(found) != 0 {
 		t.Errorf("host removed between the reads: got %v, %v", found, err)
 	}
-	if err := os.Mkdir(filepath.Join(stats, "rxdata_octets"), 0o755); err != nil {
+	if err := os.Mkdir(filepath.Join(stats, "rxdata_octs"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.m.lio.sessionCounters(); err == nil || !strings.Contains(err.Error(), "read the session counter") {
@@ -297,6 +436,7 @@ func TestMetricsWithoutLIO(t *testing.T) {
 // that repeats without stopping, and end when their context does.
 func TestMetricsRunStops(t *testing.T) {
 	s := newMetricsSetup(t)
+	s.m.historyFile = filepath.Join(t.TempDir(), "throughput.json")
 	s.session(t, testHost, "bad", "bad")
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
@@ -320,4 +460,12 @@ func TestMetricsRunStops(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("the loops did not stop after cancel")
 	}
+	if _, err := loadHistory(s.m.historyFile, time.Now()); err != nil {
+		t.Errorf("history written when the loops stop: %v", err)
+	}
+	// A history that cannot be written does not keep the loops from ending.
+	s.m.historyFile = filepath.Join(t.TempDir(), "missing", "throughput.json")
+	stopped, stop := context.WithCancel(context.Background())
+	stop()
+	s.m.run(stopped, time.Hour, time.Hour)
 }
