@@ -25,7 +25,6 @@ Create `/etc/systemd/system/unas-iscsid.service.d/10-csi.conf`. It repeats the c
 ExecStart=
 ExecStart=/persistent/unas-iscsi/ui/unas-iscsid \
     -listen 127.0.0.1:16090 \
-    -record /persistent/unas-iscsi/ui/exchanges.jsonl \
     -pool-id <pool-uuid> \
     -write-roles owner \
     -lun-dir /mnt/iscsi \

@@ -1,8 +1,8 @@
 // Command unas-iscsid answers the iSCSI calls of the UniFi Drive web UI.
 //
 // It lists the LUNs and host groups from the live LIO configuration, applies
-// the changes of the allowed roles, and records every other call before
-// refusing it with 501. Under ext/ it serves what Drive does not have: a script
+// the changes of the allowed roles, and refuses every other call with 501.
+// Under ext/ it serves what Drive does not have: a script
 // that adds panels to the Drive screens (CHAP of a host group, snapshots of a
 // LUN) and the API of these panels. It also takes the snapshots that the
 // schedule of a LUN asks for.
@@ -22,7 +22,6 @@ import (
 	"os/signal"
 	"regexp"
 	"strings"
-	"sync"
 	"syscall"
 	"time"
 )
@@ -31,22 +30,6 @@ const (
 	apiPrefix    = "/api/v2/iscsi/"
 	maxBodyBytes = 64 << 10
 )
-
-// exchange is one recorded call. Headers are never recorded: nginx adds the
-// session token of the user to them.
-type exchange struct {
-	Time   time.Time       `json:"time"`
-	Method string          `json:"method"`
-	Path   string          `json:"path"`
-	Body   json.RawMessage `json:"body,omitempty"`
-}
-
-// recorder writes each authenticated iSCSI call as one JSON line.
-type recorder struct {
-	mu  sync.Mutex
-	out io.Writer
-	now func() time.Time
-}
 
 // requireUser refuses calls that did not pass the UniFi OS session check of nginx.
 func requireUser(next http.Handler) http.Handler {
@@ -72,38 +55,15 @@ func requireRole(roles []string, next http.Handler) http.Handler {
 	})
 }
 
-// ServeHTTP records the call, then answers 501 in the error format of Drive.
-func (r *recorder) ServeHTTP(w http.ResponseWriter, req *http.Request) {
+// notImplemented answers a call the service does not know with 501, in the
+// error format of Drive. The journal keeps its method and path, never its body.
+func notImplemented(w http.ResponseWriter, req *http.Request) {
 	if !allowedMethod(req.Method) {
 		writeError(w, http.StatusMethodNotAllowed, "ErrMethodNotAllowed", "method not allowed")
 		return
 	}
-	body, status, err := readJSONBody(w, req)
-	if err != nil {
-		writeError(w, status, "ErrBadRequest", err.Error())
-		return
-	}
-	if err := r.record(exchange{Time: r.now(), Method: req.Method, Path: req.URL.Path, Body: body}); err != nil {
-		log.Printf("ERROR record %s %s: %v", req.Method, req.URL.Path, err)
-		writeError(w, http.StatusInternalServerError, "ErrInternal", "call not recorded, see the service journal")
-		return
-	}
-	log.Printf("INFO recorded %s %s (%d body bytes) role=%.40q", req.Method, req.URL.Path, len(body), req.Header.Get("X-UserRole"))
-	writeError(w, http.StatusNotImplemented, "ErrNotImplemented", "unas-iscsid does not support this call: it was only recorded")
-}
-
-// record appends one exchange to the output as a JSON line.
-func (r *recorder) record(e exchange) error {
-	line, err := json.Marshal(e)
-	if err != nil {
-		return fmt.Errorf("encode exchange: %w", err)
-	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if _, err := r.out.Write(append(line, '\n')); err != nil {
-		return fmt.Errorf("write exchange: %w", err)
-	}
-	return nil
+	log.Printf("INFO unknown call %s %.200q", req.Method, req.URL.Path)
+	writeError(w, http.StatusNotImplemented, "ErrNotImplemented", "unas-iscsid does not support this call")
 }
 
 // allowedMethod reports whether the Drive UI uses this method on the iSCSI API.
@@ -162,7 +122,6 @@ func loopbackAddr(addr string) error {
 // settings are the command-line options of the service.
 type settings struct {
 	addr       string
-	recordPath string
 	configfs   string
 	poolID     string
 	writeRoles string
@@ -186,9 +145,6 @@ var poolIDPattern = regexp.MustCompile(`^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{1
 func (s settings) validate() error {
 	if err := loopbackAddr(s.addr); err != nil {
 		return err
-	}
-	if s.recordPath == "" {
-		return errors.New("-record is required")
 	}
 	if !poolIDPattern.MatchString(s.poolID) {
 		return fmt.Errorf("-pool-id %q is not a UUID", s.poolID)
@@ -236,9 +192,8 @@ func roleList(option string) []string {
 }
 
 // newServer builds the HTTP server: the two lists are read from LIO, the
-// changes of wr are applied when it is set, and every other call is recorded
-// then refused.
-func newServer(addr string, rec *recorder, a api, wr *writer) *http.Server {
+// changes of wr are applied when it is set, and every other call is refused.
+func newServer(addr string, a api, wr *writer) *http.Server {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET "+apiPrefix+"luns", a.listLUNs)
 	mux.HandleFunc("GET "+apiPrefix+"host-groups", a.listHostGroups)
@@ -254,7 +209,7 @@ func newServer(addr string, rec *recorder, a api, wr *writer) *http.Server {
 		mux.HandleFunc("PATCH "+chapRoute, refuseSecret)
 	}
 	s3API{cfg: a.s3, wr: wr}.routes(mux)
-	mux.Handle(apiPrefix, rec)
+	mux.HandleFunc(apiPrefix, notImplemented)
 	return &http.Server{
 		Addr:              addr,
 		Handler:           requireUser(requireRole(a.readRoles, mux)),
@@ -270,20 +225,13 @@ func run(ctx context.Context, s settings) error {
 	if err := s.validate(); err != nil {
 		return err
 	}
-	out, err := os.OpenFile(s.recordPath, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
-	if err != nil {
-		return fmt.Errorf("open record file: %w", err)
-	}
-	defer out.Close()
-
-	rec := &recorder{out: out, now: time.Now}
 	read := api{lio: lioReader{root: s.configfs}, poolID: s.poolID, nics: systemNICs, extents: fileExtents, readRoles: roleList(s.readRoles)}
 	read.s3 = s3Config{settings: s.s3Settings, dir: s.s3Dir}
 	read.metrics = newMetrics(read.lio, s.throughput)
 	var wr *writer
 	if s.writeRoles != "" || s.csiAddr != "" {
 		wr = &writer{
-			read: read, lio: helper{python: pythonPath, script: s.helper}, audit: rec,
+			read: read, lio: helper{python: pythonPath, script: s.helper}, now: time.Now,
 			lunDir: s.lunDir, roles: roleList(s.writeRoles), checkDir: checkLUNDir, clone: reflinkCopy, free: freeBytes,
 		}
 	}
@@ -305,7 +253,7 @@ func run(ctx context.Context, s settings) error {
 		<-scheduler
 		<-sampler
 	}()
-	servers := []*http.Server{newServer(s.addr, rec, read, wr)}
+	servers := []*http.Server{newServer(s.addr, read, wr)}
 	if s.csiAddr != "" {
 		token, err := loadToken(s.csiToken)
 		if err != nil {
@@ -313,7 +261,7 @@ func run(ctx context.Context, s settings) error {
 		}
 		servers = append(servers, newCSIServer(s.csiAddr, csiAPI{wr: wr, base: s.csiIQNBase, token: token}))
 	}
-	log.Printf("INFO listening on %s, reading %s, recording to %s, write roles %q, CSI API on %q", s.addr, s.configfs, s.recordPath, s.writeRoles, s.csiAddr)
+	log.Printf("INFO listening on %s, reading %s, write roles %q, CSI API on %q", s.addr, s.configfs, s.writeRoles, s.csiAddr)
 	return serve(ctx, servers)
 }
 
@@ -344,7 +292,6 @@ func serve(ctx context.Context, servers []*http.Server) error {
 func main() {
 	var s settings
 	flag.StringVar(&s.addr, "listen", "127.0.0.1:16090", "loopback address to listen on")
-	flag.StringVar(&s.recordPath, "record", "", "file the refused calls are appended to, as JSON lines")
 	flag.StringVar(&s.configfs, "configfs", "/sys/kernel/config/target", "LIO configuration tree to read")
 	flag.StringVar(&s.poolID, "pool-id", "", "identifier of the Drive storage pool that holds the LUN images")
 	flag.StringVar(&s.writeRoles, "write-roles", "", "comma-separated UniFi OS roles allowed to change LIO; empty keeps the service read-only")

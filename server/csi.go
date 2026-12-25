@@ -114,17 +114,12 @@ func (c csiAPI) requireToken(next http.Handler) http.Handler {
 	})
 }
 
-// handle records the call, then applies it alone.
+// handle applies the call alone.
 func (c csiAPI) handle(do volumeChange) http.HandlerFunc {
 	return func(w http.ResponseWriter, req *http.Request) {
 		body, status, err := readJSONBody(w, req)
 		if err != nil {
 			writeError(w, status, "ErrBadRequest", err.Error())
-			return
-		}
-		audit := c.wr.audit
-		if err := audit.record(exchange{Time: audit.now(), Method: req.Method, Path: req.URL.Path, Body: body}); err != nil {
-			internalError(w, "record the change", err)
 			return
 		}
 		c.wr.mu.Lock()

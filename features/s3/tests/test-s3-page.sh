@@ -91,7 +91,7 @@ start() {
     (. "$WORK/s3/auth.env" && export RCLONE_AUTH_KEY && exec $line) > "$WORK/rclone.log" 2>&1 &
     RCLONE_PID=$!
     wait_port "$PORT" || { cat "$WORK/rclone.log"; need "rclone did not start"; }
-    "$WORK/unas-iscsid" -listen 127.0.0.1:16090 -record "$WORK/record.jsonl" -configfs "$WORK/configfs" \
+    "$WORK/unas-iscsid" -listen 127.0.0.1:16090 -configfs "$WORK/configfs" \
         -pool-id 11111111-2222-3333-4444-555555555555 -write-roles owner -lun-dir "$WORK/luns" -helper "$WORK/helper.py" \
         -s3-settings "$WORK/settings.env" -s3-dir "$WORK/s3" > "$WORK/service.log" 2>&1 &
     SERVICE_PID=$!
@@ -182,10 +182,10 @@ check_removals() {
     check "the other buckets were not touched" test -f "$ROOT/2004/01/IMG_0001.JPG" -a -f "$ROOT/#recycle/old.txt"
 }
 
-# What is recorded, and what the page gets when the S3 server is down.
-check_audit_and_stop() {
-    check "the changes are recorded with the object and the user" grep -q 'big.bin' "$WORK/record.jsonl"
-    check "the secret is in no record and no log" bash -c "! grep -qF '$SECRET' '$WORK/record.jsonl' '$WORK/service.log'"
+# What the journal keeps, and what the page gets when the S3 server is down.
+check_journal_and_stop() {
+    check "the journal names the upload, its object and its user" grep -q 'INFO applied PUT .*big\.bin.* user="tester"' "$WORK/service.log"
+    check "the secret is not in the journal" bash -c "! grep -qF '$SECRET' '$WORK/service.log'"
     kill "$RCLONE_PID" && wait "$RCLONE_PID" 2>/dev/null
     check "status says stopped when the S3 server is down" answers 200 '"state":"stopped"' owner GET status
     check "a listing says the server is not running" answers 503 'ErrS3Stopped' owner GET buckets
@@ -207,6 +207,6 @@ check_reads
 check_changes
 check_transfers
 check_removals
-check_audit_and_stop
+check_journal_and_stop
 echo "failures: $failures"
 [ "$failures" -eq 0 ]

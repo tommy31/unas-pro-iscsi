@@ -156,7 +156,7 @@ func (wr *writer) scheduleAnswer(id string, plans map[string]plan) scheduleJSON 
 	if !planned {
 		return scheduleJSON{schedule: defaultSchedule}
 	}
-	next := p.next(wr.audit.now())
+	next := p.next(wr.now())
 	return scheduleJSON{Enabled: true, schedule: p.schedule, Next: &next, LastError: wr.attempts[id].err}
 }
 
@@ -198,7 +198,7 @@ func (wr *writer) setSchedule(_ context.Context, id string, body json.RawMessage
 	}
 	delete(plans, id)
 	if in.Enabled {
-		plans[id] = plan{schedule: in.schedule, Since: wr.audit.now()}
+		plans[id] = plan{schedule: in.schedule, Since: wr.now()}
 	}
 	if err := saveSchedules(wr.lunDir, plans); err != nil {
 		return nil, err
@@ -281,7 +281,7 @@ func (wr *writer) takeDue() error {
 	if wr.attempts == nil {
 		wr.attempts = map[string]attempt{}
 	}
-	now := wr.audit.now()
+	now := wr.now()
 	for _, b := range stores {
 		p, planned := plans[b.Serial]
 		if !planned || filepath.Dir(b.File) != filepath.Clean(wr.lunDir) {

@@ -7,10 +7,7 @@ import (
 	"regexp"
 )
 
-const (
-	chapRoute = apiPrefix + "ext/host-groups/{id}/chap"
-	redacted  = "[redacted]"
-)
+const chapRoute = apiPrefix + "ext/host-groups/{id}/chap"
 
 var (
 	chapUserPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:@-]{0,62}$`)
@@ -48,26 +45,9 @@ func (a api) getCHAP(w http.ResponseWriter, req *http.Request) {
 	writeError(w, http.StatusNotFound, "ErrNotFound", "no host group with this identifier")
 }
 
-// refuseSecret answers a CHAP change when the service is read-only. The
-// recorder must not see this call: it would write the secret to its file.
+// refuseSecret answers a CHAP change when the service is read-only, without reading its body.
 func refuseSecret(w http.ResponseWriter, _ *http.Request) {
 	writeError(w, http.StatusNotImplemented, "ErrNotImplemented", "unas-iscsid is read-only: CHAP cannot be changed")
-}
-
-// withoutSecret returns a CHAP request as the audit file may keep it.
-func withoutSecret(body json.RawMessage) json.RawMessage {
-	var in chapRequest
-	if err := json.Unmarshal(body, &in); err != nil {
-		return json.RawMessage(`"` + redacted + `"`)
-	}
-	if in.Secret != "" {
-		in.Secret = redacted
-	}
-	safe, err := json.Marshal(in)
-	if err != nil {
-		return json.RawMessage(`"` + redacted + `"`)
-	}
-	return safe
 }
 
 // checkCHAP validates the credentials of a host group that will require CHAP.

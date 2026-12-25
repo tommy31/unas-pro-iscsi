@@ -63,7 +63,7 @@ func TestGetCHAPAnswers500WhenStateIsUnreadable(t *testing.T) {
 	}
 }
 
-// TestSetCHAP checks the change sent to LIO, the answer, and that the secret stays out of the audit file.
+// TestSetCHAP checks the change sent to LIO, the answer, and that the secret stays out of the journal.
 func TestSetCHAP(t *testing.T) {
 	s := newWriteSetup(t)
 	status, body := s.send(t, http.MethodPatch, chapPath(), chapOn, nil)
@@ -74,9 +74,9 @@ func TestSetCHAP(t *testing.T) {
 	if !reflect.DeepEqual(s.lio.ops, []string{"set_chap"}) || !reflect.DeepEqual(s.lio.params, want) {
 		t.Errorf("sent %v %v, want set_chap %v", s.lio.ops, s.lio.params, want)
 	}
-	audit := s.audit.String()
-	if strings.Contains(audit, chapSecret) || !strings.Contains(audit, `"secret":"`+redacted+`"`) || !strings.Contains(audit, `"username":"kube"`) {
-		t.Errorf("audit line must keep the user name and hide the secret: %s", audit)
+	logged := s.journal.String()
+	if strings.Contains(logged, chapSecret) || !strings.Contains(logged, "INFO applied PATCH "+apiPrefix+chapPath()+` user="`+testUser+`"`) {
+		t.Errorf("the journal must name the change and its user, and never hold the secret: %s", logged)
 	}
 
 	status, body = s.send(t, http.MethodPatch, chapPath(), `{"enabled":false,"username":"ignored","secret":"ignored"}`, nil)
@@ -110,8 +110,8 @@ func TestSetCHAPRefusals(t *testing.T) {
 		if status != c.status || len(s.lio.ops) != 0 {
 			t.Errorf("%s: got %d %s, sent %v, want %d and nothing sent", name, status, body, s.lio.ops, c.status)
 		}
-		if strings.Contains(body, chapSecret) || strings.Contains(s.audit.String(), chapSecret) {
-			t.Errorf("%s: the secret leaked: answer %s, audit %s", name, body, s.audit.String())
+		if strings.Contains(body, chapSecret) || strings.Contains(s.journal.String(), chapSecret) {
+			t.Errorf("%s: the secret leaked: answer %s, journal %s", name, body, s.journal.String())
 		}
 	}
 }
@@ -121,8 +121,8 @@ func TestSetCHAPNeedsRoleAndCSRFToken(t *testing.T) {
 	for name, headers := range map[string]map[string]string{"other role": {"X-UserRole": "viewer"}, "wrong CSRF": {"X-Provided-Csrf-Token": "guess"}} {
 		s := newWriteSetup(t)
 		status, body := s.send(t, http.MethodPatch, chapPath(), chapOn, headers)
-		if status != http.StatusForbidden || len(s.lio.ops) != 0 || s.audit.Len() != 0 {
-			t.Errorf("%s: got %d %s, sent %v, want 403 and nothing sent or recorded", name, status, body, s.lio.ops)
+		if status != http.StatusForbidden || len(s.lio.ops) != 0 || s.journal.applied() != 0 {
+			t.Errorf("%s: got %d %s, sent %v, want 403 and nothing sent", name, status, body, s.lio.ops)
 		}
 	}
 }
@@ -136,25 +136,11 @@ func TestSetCHAPFailuresAreNotHidden(t *testing.T) {
 	}
 }
 
-// TestReadOnlyServiceNeverRecordsTheSecret checks that a read-only service refuses CHAP without writing the call down.
-func TestReadOnlyServiceNeverRecordsTheSecret(t *testing.T) {
-	srv, recorded := testServer(t, fakeLIO(t), oneNIC)
+// TestReadOnlyServiceNeverLogsTheSecret checks that a read-only service refuses CHAP without logging its secret.
+func TestReadOnlyServiceNeverLogsTheSecret(t *testing.T) {
+	srv, logged := testServer(t, fakeLIO(t), oneNIC)
 	status, body := do(t, srv, http.MethodPatch, apiPrefix+chapPath(), chapOn, testUser)
-	if status != http.StatusNotImplemented || errCode(t, body) != "ErrNotImplemented" || recorded.Len() != 0 {
-		t.Errorf("got %d %s, recorded %q, want 501 and nothing recorded", status, body, recorded.String())
-	}
-}
-
-// TestWithoutSecret checks what the audit file keeps of a CHAP request.
-func TestWithoutSecret(t *testing.T) {
-	cases := map[string]string{
-		chapOn:                              `{"enabled":true,"username":"kube","secret":"` + redacted + `"}`,
-		`{"enabled":false}`:                 `{"enabled":false,"username":"","secret":""}`,
-		`{"secret":["` + chapSecret + `"]}`: `"` + redacted + `"`,
-	}
-	for body, want := range cases {
-		if got := string(withoutSecret([]byte(body))); got != want {
-			t.Errorf("withoutSecret(%s) = %s, want %s", body, got, want)
-		}
+	if status != http.StatusNotImplemented || errCode(t, body) != "ErrNotImplemented" || strings.Contains(logged.String(), chapSecret) {
+		t.Errorf("got %d %s, journal %q, want 501 and no secret logged", status, body, logged.String())
 	}
 }

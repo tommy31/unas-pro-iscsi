@@ -40,7 +40,7 @@ func newScheduleSetup(t *testing.T) scheduleSetup {
 	t.Helper()
 	s := scheduleSetup{writeSetup: snapshotSetup(t), clock: new(time.Time), clones: new(int)}
 	*s.clock = fixedNow()
-	s.wr.audit.now = func() time.Time { return *s.clock }
+	s.wr.now = func() time.Time { return *s.clock }
 	s.wr.clone = func(src, dst string) error {
 		*s.clones++
 		return copyStart(src, dst)

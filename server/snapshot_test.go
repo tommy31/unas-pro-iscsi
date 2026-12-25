@@ -115,8 +115,8 @@ func TestSnapshotThenRestore(t *testing.T) {
 	if s.lio.params["write_back"] != true || s.lio.params["size"] != int64(1000000000) {
 		t.Errorf("restored with %v, want the cache setting and the size of the original", s.lio.params)
 	}
-	if !strings.Contains(s.audit.String(), `"path":"`+apiPrefix+snapshotsPath+`"`) {
-		t.Errorf("snapshot missing from the audit file: %s", s.audit.String())
+	if !strings.Contains(s.journal.String(), "INFO applied POST "+apiPrefix+snapshotsPath+" user=") {
+		t.Errorf("snapshot missing from the journal: %s", s.journal.String())
 	}
 }
 

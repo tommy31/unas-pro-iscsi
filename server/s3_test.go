@@ -2,7 +2,6 @@ package main
 
 import (
 	"bufio"
-	"bytes"
 	"context"
 	"encoding/json"
 	"encoding/pem"
@@ -227,10 +226,10 @@ func (f *fakeS3) fill(bucket, prefix string, count int) {
 
 // s3Bench is a service with the S3 page, in front of a fake S3 server set up as s3-install.sh sets up the real one.
 type s3Bench struct {
-	fake  *fakeS3
-	cfg   s3Config
-	api   *httptest.Server
-	audit *bytes.Buffer
+	fake    *fakeS3
+	cfg     s3Config
+	api     *httptest.Server
+	journal *journal
 }
 
 // writeFile writes one file of a test setup.
@@ -242,18 +241,17 @@ func writeFile(t *testing.T, path, content string) {
 }
 
 // startAPI starts the service with the S3 page for the given setup; without roles it is read-only.
-func startAPI(t *testing.T, cfg s3Config, roles []string) (*httptest.Server, *bytes.Buffer) {
+func startAPI(t *testing.T, cfg s3Config, roles []string) (*httptest.Server, *journal) {
 	t.Helper()
-	audit := &bytes.Buffer{}
-	rec := &recorder{out: audit, now: fixedNow}
+	logged := captureJournal(t)
 	read := api{readRoles: []string{"owner"}, lio: lioReader{root: fakeLIO(t)}, poolID: testPool, nics: oneNIC, s3: cfg}
 	var wr *writer
 	if roles != nil {
-		wr = &writer{read: read, lio: &fakeChanger{t: t}, audit: rec, lunDir: t.TempDir(), roles: roles, checkDir: func(string) error { return nil }}
+		wr = &writer{read: read, lio: &fakeChanger{t: t}, now: fixedNow, lunDir: t.TempDir(), roles: roles, checkDir: func(string) error { return nil }}
 	}
-	srv := httptest.NewServer(newServer("127.0.0.1:0", rec, read, wr).Handler)
+	srv := httptest.NewServer(newServer("127.0.0.1:0", read, wr).Handler)
 	t.Cleanup(srv.Close)
-	return srv, audit
+	return srv, logged
 }
 
 // newS3Bench starts a fake S3 server with two buckets, and the service in front of it.
@@ -271,7 +269,7 @@ func newS3Bench(t *testing.T) s3Bench {
 	writeFile(t, filepath.Join(dir, "tls.crt"), string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: s3.Certificate().Raw})))
 	writeFile(t, filepath.Join(dir, "auth.env"), fmt.Sprintf("RCLONE_AUTH_KEY='\"%s,%s\",\"%s,%s\"'\n", testKeyID, testSecret, otherKeyID, strings.Repeat("f", 40)))
 	bench := s3Bench{fake: fake, cfg: s3Config{settings: filepath.Join(dir, "settings.env"), dir: dir}}
-	bench.api, bench.audit = startAPI(t, bench.cfg, []string{"owner"})
+	bench.api, bench.journal = startAPI(t, bench.cfg, []string{"owner"})
 	return bench
 }
 
@@ -518,8 +516,8 @@ func TestOnlyAnAllowedRoleUsesThePage(t *testing.T) {
 			}
 		}
 	}
-	if len(b.fake.calls) != 0 || b.audit.Len() != 0 {
-		t.Errorf("refused calls reached the S3 server %v or the audit file %q", b.fake.calls, b.audit.String())
+	if len(b.fake.calls) != 0 || b.journal.applied() != 0 {
+		t.Errorf("refused calls reached the S3 server %v or were logged as applied %q", b.fake.calls, b.journal.String())
 	}
 }
 
@@ -554,10 +552,10 @@ func TestBucketsAreListedAndCreated(t *testing.T) {
 	if len(b.fake.buckets) != 3 {
 		t.Errorf("a refused name reached the S3 server: %d buckets", len(b.fake.buckets))
 	}
-	// Every call that passed the role and CSRF checks is recorded before it is looked at, the refused ones too.
-	audit := b.audit.String()
-	if strings.Count(audit, `"body":{"name":"new-bucket"}`) != 2 || !strings.Contains(audit, `"body":{"name":"../etc"}`) || strings.Contains(audit, testSecret) {
-		t.Errorf("audit: %s", audit)
+	// The journal names the one bucket creation that was applied, with its user, and never holds the secret.
+	logged := b.journal.String()
+	if b.journal.applied() != 1 || !strings.Contains(logged, `buckets query="" user="`+testUser+`"`) || strings.Contains(logged, testSecret) {
+		t.Errorf("journal: %s", logged)
 	}
 }
 
@@ -671,9 +669,9 @@ func TestAnObjectIsDeleted(t *testing.T) {
 		b.expect(t, http.MethodDelete, "buckets/photos/object?key="+url.QueryEscape(key), "", http.StatusBadRequest, "ErrBadRequest")
 	}
 	b.expect(t, http.MethodDelete, "buckets/missing/object?key=a", "", http.StatusNotFound, "ErrNotFound")
-	audit := b.audit.String()
-	if !strings.Contains(audit, `"key":["2026/b c+d.jpg"]`) || !strings.Contains(audit, `"bucket":"photos"`) {
-		t.Errorf("audit: %s", audit)
+	logged := b.journal.String()
+	if !strings.Contains(logged, `buckets/photos/object query="key=`+url.QueryEscape("2026/b c+d.jpg")+`" user="`+testUser+`"`) {
+		t.Errorf("journal: %s", logged)
 	}
 }
 
@@ -713,8 +711,8 @@ func TestABucketIsDeletedWithItsObjects(t *testing.T) {
 	if _, found := b.fake.buckets["backup"]; !found {
 		t.Error("the bucket that could not be deleted is gone")
 	}
-	if strings.Count(b.audit.String(), "\n") != 5 || !strings.Contains(b.audit.String(), `"bucket":"photos","query":{"expect":["4"]}`) {
-		t.Errorf("audit: %s", b.audit.String())
+	if !strings.Contains(b.journal.String(), `buckets/photos query="expect=4" user="`+testUser+`"`) {
+		t.Errorf("journal: %s", b.journal.String())
 	}
 }
 
@@ -741,8 +739,8 @@ func TestAnObjectIsDownloadedAsAFileNeverAsAPage(t *testing.T) {
 			t.Errorf("GET %s: got %d %s, want %d", path, resp.StatusCode, got, status)
 		}
 	}
-	if b.audit.Len() != 0 {
-		t.Errorf("a download is not a change: %s", b.audit.String())
+	if b.journal.applied() != 0 {
+		t.Errorf("a download is not a change: %s", b.journal.String())
 	}
 }
 
@@ -771,9 +769,9 @@ func TestAnObjectIsUploadedAsItArrives(t *testing.T) {
 			t.Errorf("PUT %s: got %d %s, want %d", path, resp.StatusCode, got, status)
 		}
 	}
-	audit := b.audit.String()
-	if !strings.Contains(audit, `"bytes":1000000`) || !strings.Contains(audit, `"object":"backup/dir/été 1+1.bin"`) || strings.Contains(audit, "0123456789") {
-		t.Errorf("audit: %.300s", audit)
+	logged := b.journal.String()
+	if !strings.Contains(logged, `"backup/dir/été 1+1.bin" (1000000 bytes) user="`+testUser+`"`) || strings.Contains(logged, "0123456789") {
+		t.Errorf("journal: %.600s", logged)
 	}
 }
 
@@ -791,23 +789,8 @@ func TestAnUploadLargerThanTheLimitIsRefusedBeforeItIsRead(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusRequestEntityTooLarge || b.fake.sawCall("PUT") || b.audit.Len() != 0 {
-		t.Errorf("got %d, calls %v, audit %q", resp.StatusCode, b.fake.calls, b.audit.String())
-	}
-}
-
-func TestAChangeThatCannotBeRecordedIsNotApplied(t *testing.T) {
-	b := newS3Bench(t)
-	rec := &recorder{out: failingWriter{}, now: fixedNow}
-	read := api{readRoles: []string{"owner"}, lio: lioReader{root: fakeLIO(t)}, poolID: testPool, nics: oneNIC, s3: b.cfg}
-	wr := &writer{read: read, lio: &fakeChanger{t: t}, audit: rec, roles: []string{"owner"}, checkDir: func(string) error { return nil }}
-	srv := httptest.NewServer(newServer("127.0.0.1:0", rec, read, wr).Handler)
-	defer srv.Close()
-	b.api = srv
-	b.expect(t, http.MethodPost, "buckets", `{"name":"new-bucket"}`, http.StatusInternalServerError, "ErrInternal")
-	resp, got := b.call(t, http.MethodPut, "buckets/backup/object?key=a", strings.NewReader("data"), nil)
-	if resp.StatusCode != http.StatusInternalServerError || len(b.fake.calls) != 0 {
-		t.Errorf("got %d %s, calls %v", resp.StatusCode, got, b.fake.calls)
+	if resp.StatusCode != http.StatusRequestEntityTooLarge || b.fake.sawCall("PUT") || b.journal.applied() != 0 {
+		t.Errorf("got %d, calls %v, journal %q", resp.StatusCode, b.fake.calls, b.journal.String())
 	}
 }
 

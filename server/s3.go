@@ -98,8 +98,8 @@ type s3Client struct {
 	now    func() time.Time
 }
 
-// s3API serves the S3 page. wr gives the roles allowed to use it, the CSRF
-// check and the audit file; it is nil when the service is read-only.
+// s3API serves the S3 page. wr gives the roles allowed to use it and the CSRF
+// check; it is nil when the service is read-only.
 type s3API struct {
 	cfg s3Config
 	wr  *writer
@@ -542,15 +542,6 @@ func (a s3API) client() (*s3Client, error) {
 	return newS3Client(setup)
 }
 
-// record writes one change of the page to the audit file, with what it is about.
-func (a s3API) record(req *http.Request, about map[string]any) error {
-	body, err := json.Marshal(about)
-	if err != nil {
-		return fmt.Errorf("encode the audit line: %w", err)
-	}
-	return a.wr.audit.record(exchange{Time: a.wr.audit.now(), Method: req.Method, Path: req.URL.Path, Body: body})
-}
-
 // allowTime gives one call longer than the service gives by default to read its content and write its answer.
 func allowTime(w http.ResponseWriter, d time.Duration) {
 	deadline := time.Now().Add(d)
@@ -560,8 +551,9 @@ func allowTime(w http.ResponseWriter, d time.Duration) {
 	}
 }
 
-// handle checks who asks, records a change with the bucket, key or prefix it is
-// about, then runs the call within the given time and answers its document.
+// handle checks who asks, then runs the call within the given time and answers
+// its document. The journal keeps who made a change and the bucket, key or
+// prefix it is about, never its body.
 func (a s3API) handle(change bool, limit time.Duration, do s3Call) http.HandlerFunc {
 	return func(w http.ResponseWriter, req *http.Request) {
 		if err := a.allow(req, change); err != nil {
@@ -578,13 +570,6 @@ func (a s3API) handle(change bool, limit time.Duration, do s3Call) http.HandlerF
 			respondError(w, req, err)
 			return
 		}
-		if change {
-			about := map[string]any{"bucket": req.PathValue("bucket"), "query": req.URL.Query(), "body": body}
-			if err := a.record(req, about); err != nil {
-				internalError(w, "record the change", err)
-				return
-			}
-		}
 		allowTime(w, limit+5*time.Second)
 		ctx, cancel := context.WithTimeout(req.Context(), limit)
 		defer cancel()
@@ -594,7 +579,7 @@ func (a s3API) handle(change bool, limit time.Duration, do s3Call) http.HandlerF
 			return
 		}
 		if change {
-			log.Printf("INFO applied %s %s", req.Method, req.URL.Path)
+			log.Printf("INFO applied %s %s query=%.300q user=%.64q", req.Method, req.URL.Path, req.URL.RawQuery, req.Header.Get("X-UserId"))
 		}
 		writeJSON(w, http.StatusOK, result)
 	}
@@ -918,10 +903,6 @@ func (a s3API) upload(w http.ResponseWriter, req *http.Request) {
 			fmt.Sprintf("an upload from this page holds at most %d bytes and says its size: use an S3 client for more", int64(maxUploadBytes))})
 		return
 	}
-	if err := a.record(req, map[string]any{"object": resource, "bytes": size}); err != nil {
-		internalError(w, "record the change", err)
-		return
-	}
 	allowTime(w, s3TransferTimeout)
 	ctx, cancel := context.WithTimeout(req.Context(), s3TransferTimeout)
 	defer cancel()
@@ -935,6 +916,6 @@ func (a s3API) upload(w http.ResponseWriter, req *http.Request) {
 		respondError(w, req, refusalOf(resp))
 		return
 	}
-	log.Printf("INFO applied %s %s (%d bytes)", req.Method, req.URL.Path, size)
+	log.Printf("INFO applied %s %.200q (%d bytes) user=%.64q", req.Method, resource, size, req.Header.Get("X-UserId"))
 	writeJSON(w, http.StatusOK, map[string]any{"object": resource, "bytes": size})
 }

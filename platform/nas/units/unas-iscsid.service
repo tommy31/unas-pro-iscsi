@@ -7,7 +7,6 @@ After=network.target mnt-iscsi.mount rtslib-fb-targetctl.service
 [Service]
 ExecStart=/persistent/unas-iscsi/ui/unas-iscsid \
     -listen 127.0.0.1:16090 \
-    -record /persistent/unas-iscsi/ui/exchanges.jsonl \
     -pool-id @POOL_UUID@ \
     -write-roles owner \
     -lun-dir /mnt/iscsi \
@@ -19,7 +18,7 @@ RestartSec=5
 # The kernel only lets CAP_SYS_ADMIN read the CHAP settings of a target, which
 # rtslib reads each time it saves the LIO configuration: no other capability is kept.
 # The file system is read-only except the four places the service writes to:
-# its record file, the LUN images, the LIO tree and the saved LIO configuration.
+# its throughput history, the LUN images, the LIO tree and the saved LIO configuration.
 # /etc/rtslib-fb-target must have mode 700 (rtslib creates it with mode 600).
 # This kernel has neither seccomp nor cgroup BPF: system call and network
 # filters of systemd would be ignored, so none is declared here. The service

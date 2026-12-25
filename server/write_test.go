@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -85,25 +84,24 @@ func (f *fakeChanger) apply(_ context.Context, op string, params map[string]any)
 
 // writeSetup is a service with writes enabled over a fake LIO tree.
 type writeSetup struct {
-	srv    *httptest.Server
-	lio    *fakeChanger
-	lunDir string
-	audit  *bytes.Buffer
-	wr     *writer
+	srv     *httptest.Server
+	lio     *fakeChanger
+	lunDir  string
+	journal *journal
+	wr      *writer
 }
 
 // newWriteSetup starts a service that accepts changes from the owner role.
 func newWriteSetup(t *testing.T) writeSetup {
 	t.Helper()
 	root := fakeLIO(t)
-	s := writeSetup{lio: &fakeChanger{t: t, root: root}, lunDir: t.TempDir(), audit: &bytes.Buffer{}}
-	rec := &recorder{out: s.audit, now: fixedNow}
+	s := writeSetup{lio: &fakeChanger{t: t, root: root}, lunDir: t.TempDir(), journal: captureJournal(t)}
 	read := api{readRoles: []string{"owner"}, lio: lioReader{root: root}, poolID: testPool, nics: oneNIC, extents: fileExtents}
 	s.wr = &writer{
-		read: read, lio: s.lio, audit: rec, lunDir: s.lunDir, roles: []string{"owner"},
+		read: read, lio: s.lio, now: fixedNow, lunDir: s.lunDir, roles: []string{"owner"},
 		checkDir: func(string) error { return nil }, clone: copyStart, free: freeBytes,
 	}
-	s.srv = httptest.NewServer(newServer("127.0.0.1:0", rec, read, s.wr).Handler)
+	s.srv = httptest.NewServer(newServer("127.0.0.1:0", read, s.wr).Handler)
 	t.Cleanup(s.srv.Close)
 	return s
 }
@@ -148,7 +146,7 @@ func (s writeSetup) images(t *testing.T) []string {
 	return names
 }
 
-// TestCreateLUN checks the image, the change sent to LIO, the answer and the audit line.
+// TestCreateLUN checks the image, the change sent to LIO, the answer and the line of the journal.
 func TestCreateLUN(t *testing.T) {
 	s := newWriteSetup(t)
 	body := strings.Replace(lunBody, `"hostGroupIds":[]`, `"hostGroupIds":["`+hostGroupID(testTarget)+`"]`, 1)
@@ -178,8 +176,8 @@ func TestCreateLUN(t *testing.T) {
 	if !reflect.DeepEqual(s.lio.ops, []string{"create_lun"}) || !reflect.DeepEqual(s.lio.params, want) {
 		t.Errorf("sent %v %v\nwant create_lun %v", s.lio.ops, s.lio.params, want)
 	}
-	if !strings.Contains(s.audit.String(), `"method":"POST","path":"/api/v2/iscsi/luns","body":{"name":"db1"`) {
-		t.Errorf("change not in the audit record: %s", s.audit.String())
+	if logged := s.journal.String(); !strings.Contains(logged, `INFO applied POST /api/v2/iscsi/luns user="`+testUser+`"`) || strings.Contains(logged, "db1") {
+		t.Errorf("the journal must name the change and its user, without the body: %s", logged)
 	}
 }
 
@@ -382,7 +380,7 @@ func TestChangesNeedRoleAndCSRFToken(t *testing.T) {
 	for name, headers := range cases {
 		s := newWriteSetup(t)
 		status, answer := s.send(t, http.MethodPost, "luns", lunBody, headers)
-		if status != http.StatusForbidden || len(s.lio.ops) != 0 || s.audit.Len() != 0 {
+		if status != http.StatusForbidden || len(s.lio.ops) != 0 || s.journal.applied() != 0 {
 			t.Errorf("%s: got %d %s, sent %v, want 403 and nothing sent", name, status, answer, s.lio.ops)
 		}
 	}
@@ -421,12 +419,12 @@ func TestFailuresAreNotHidden(t *testing.T) {
 	}
 }
 
-// TestUnknownCallsAreStillRecordedOnly checks that a call outside the API is refused and kept for study.
-func TestUnknownCallsAreStillRecordedOnly(t *testing.T) {
+// TestUnknownCallsAreRefusedByAWritingService checks that a call outside the API is refused, and named in the journal without its body.
+func TestUnknownCallsAreRefusedByAWritingService(t *testing.T) {
 	s := newWriteSetup(t)
 	status, _ := s.send(t, http.MethodPost, "luns/"+testSerial+"/snapshots", `{"name":"s1"}`, nil)
-	if status != http.StatusNotImplemented || !strings.Contains(s.audit.String(), `/snapshots"`) {
-		t.Errorf("got %d, audit %s, want 501 and a record", status, s.audit.String())
+	if logged := s.journal.String(); status != http.StatusNotImplemented || !strings.Contains(logged, "INFO unknown call POST") || strings.Contains(logged, "s1") {
+		t.Errorf("got %d, journal %s, want 501 and the call named without its body", status, logged)
 	}
 }
 

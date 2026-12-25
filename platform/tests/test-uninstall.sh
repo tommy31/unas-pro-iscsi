@@ -80,7 +80,7 @@ new_case() {
         "$ROOT/etc/rtslib-fb-target/backup" "$ROOT/root/.targetcli" "$ROOT/sys/module/ext4" "$ROOT/run" \
         "$CONFIGFS/iscsi/iqn.2026-12.lan.unas:t1/tpgt_1/acls/iqn.2026-12.lan.host:a"
     printf 'POOL_UUID=%s\n' "$UUID" > "$BASE/settings.env"
-    touch "$BASE/install.sh" "$BASE/ui/unas-iscsid" "$BASE/ui/exchanges.jsonl" "$BASE/saveconfig.json" \
+    touch "$BASE/install.sh" "$BASE/ui/unas-iscsid" "$BASE/ui/throughput.json" "$BASE/saveconfig.json" \
         "$ROOT/etc/rtslib-fb-target/saveconfig.json" "$UNITDIR/rtslib-fb-targetctl.service.d/10-unas-iscsi.conf" \
         "$UNITDIR/ssh.service" "$NGINX_DIR/shared-runnable-drive.conf"
     for unit in $UNITS; do

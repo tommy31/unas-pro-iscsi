@@ -137,7 +137,7 @@ func usageServer(t *testing.T, place func(ctx context.Context, name string) ([]e
 		}
 		return place(ctx, rel)
 	}}
-	srv := httptest.NewServer(newServer("127.0.0.1:0", &recorder{out: &bytes.Buffer{}, now: fixedNow}, a, nil).Handler)
+	srv := httptest.NewServer(newServer("127.0.0.1:0", a, nil).Handler)
 	t.Cleanup(srv.Close)
 	return srv
 }

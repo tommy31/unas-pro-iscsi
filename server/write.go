@@ -122,7 +122,7 @@ type lioState struct {
 type writer struct {
 	read     api
 	lio      changer
-	audit    *recorder
+	now      func() time.Time
 	lunDir   string
 	roles    []string
 	checkDir func(dir string) error
@@ -143,18 +143,13 @@ func (wr *writer) routes(mux *http.ServeMux) {
 	mux.HandleFunc("POST "+apiPrefix+"host-groups", wr.handle(wr.createHostGroup))
 	mux.HandleFunc("PATCH "+apiPrefix+"host-groups/{id}", wr.handle(wr.updateHostGroup))
 	mux.HandleFunc("DELETE "+apiPrefix+"host-groups/{id}", wr.handle(wr.deleteHostGroup))
-	mux.HandleFunc("PATCH "+chapRoute, wr.handleAudited(wr.setCHAP, withoutSecret))
+	mux.HandleFunc("PATCH "+chapRoute, wr.handle(wr.setCHAP))
 	wr.snapshotRoutes(mux)
 }
 
-// handle checks who asks, records the call as received, then applies it alone.
+// handle checks who asks, then applies the change alone. The journal keeps who
+// made it, its method and its path, never its body: a body can carry a secret.
 func (wr *writer) handle(do change) http.HandlerFunc {
-	return wr.handleAudited(do, func(body json.RawMessage) json.RawMessage { return body })
-}
-
-// handleAudited does the same, but records what audited makes of the body: a
-// call that carries a secret must not leave it in the audit file.
-func (wr *writer) handleAudited(do change, audited func(json.RawMessage) json.RawMessage) http.HandlerFunc {
 	return func(w http.ResponseWriter, req *http.Request) {
 		if err := wr.authorize(req); err != nil {
 			respondError(w, req, err)
@@ -165,10 +160,6 @@ func (wr *writer) handleAudited(do change, audited func(json.RawMessage) json.Ra
 			writeError(w, status, "ErrBadRequest", err.Error())
 			return
 		}
-		if err := wr.audit.record(exchange{Time: wr.audit.now(), Method: req.Method, Path: req.URL.Path, Body: audited(body)}); err != nil {
-			internalError(w, "record the change", err)
-			return
-		}
 		wr.mu.Lock()
 		defer wr.mu.Unlock()
 		result, err := do(req.Context(), req.PathValue("id"), body)
@@ -176,7 +167,7 @@ func (wr *writer) handleAudited(do change, audited func(json.RawMessage) json.Ra
 			respondError(w, req, err)
 			return
 		}
-		log.Printf("INFO applied %s %s", req.Method, req.URL.Path)
+		log.Printf("INFO applied %s %s user=%.64q", req.Method, req.URL.Path, req.Header.Get("X-UserId"))
 		writeJSON(w, http.StatusOK, result)
 	}
 }

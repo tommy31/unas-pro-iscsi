@@ -73,7 +73,7 @@ func (s csiSetup) connect(t *testing.T, iqn string) {
 	put(t, filepath.Join(s.lio.root, "iscsi", csiTarget, portalGroup, "acls", iqn, "info"), "InitiatorName: "+iqn)
 }
 
-// TestCSINeedsTheToken checks that nothing is read, changed or recorded without the token of the driver.
+// TestCSINeedsTheToken checks that nothing is read or changed without the token of the driver.
 func TestCSINeedsTheToken(t *testing.T) {
 	for name, authorization := range map[string]string{
 		"no header": "", "wrong token": "Bearer " + strings.Repeat("x", 32), "wrong scheme": "Basic " + csiToken,
@@ -86,8 +86,8 @@ func TestCSINeedsTheToken(t *testing.T) {
 				t.Errorf("%s %s: got %d %s, want 401", name, c[0], status, body)
 			}
 		}
-		if len(s.lio.ops) != 0 || s.audit.Len() != 0 || len(s.images(t)) != 0 {
-			t.Errorf("%s: something happened without the token: %v %q %v", name, s.lio.ops, s.audit.String(), s.images(t))
+		if len(s.lio.ops) != 0 || s.journal.applied() != 0 || len(s.images(t)) != 0 {
+			t.Errorf("%s: something happened without the token: %v %q %v", name, s.lio.ops, s.journal.String(), s.images(t))
 		}
 	}
 }
@@ -117,8 +117,8 @@ func TestCSIPutVolume(t *testing.T) {
 	if status != http.StatusConflict || errCode(t, body) != "ErrConflict" || len(s.lio.ops) != 2 {
 		t.Errorf("other size: got %d %s, want 409 and no change", status, body)
 	}
-	if !strings.Contains(s.audit.String(), `"method":"PUT","path":"/csi/v1/volumes/`+csiVolume+`"`) {
-		t.Errorf("the change is missing from the audit file: %s", s.audit.String())
+	if !strings.Contains(s.journal.String(), "INFO applied PUT /csi/v1/volumes/"+csiVolume) {
+		t.Errorf("the change is missing from the journal: %s", s.journal.String())
 	}
 }
 
@@ -304,15 +304,11 @@ func TestCSIAnswers500WhenStateIsUnreadable(t *testing.T) {
 	}
 }
 
-// TestCSIRecordFailureAnswers500 checks that a change that cannot be recorded is not applied.
-func TestCSIRecordFailureAnswers500(t *testing.T) {
+// TestCSIRefusesBrokenJSON checks that a body that is not JSON changes nothing.
+func TestCSIRefusesBrokenJSON(t *testing.T) {
 	s := newCSISetup(t)
-	s.wr.audit.out = failingWriter{}
-	if status, _ := s.as(t, http.MethodPut, "volumes/"+csiVolume, volumeBody); status != http.StatusInternalServerError || len(s.lio.ops) != 0 {
-		t.Errorf("got %d, sent %v, want 500 and nothing sent", status, s.lio.ops)
-	}
-	if status, _ := s.as(t, http.MethodPut, "volumes/"+csiVolume, `{"sizeBytes":`); status != http.StatusBadRequest {
-		t.Errorf("broken JSON: got %d, want 400", status)
+	if status, _ := s.as(t, http.MethodPut, "volumes/"+csiVolume, `{"sizeBytes":`); status != http.StatusBadRequest || len(s.lio.ops) != 0 {
+		t.Errorf("broken JSON: got %d, sent %v, want 400 and nothing sent", status, s.lio.ops)
 	}
 }
 
@@ -412,7 +408,7 @@ func TestRunServesCSIWithoutDriveWrites(t *testing.T) {
 func TestDriveStaysReadOnlyWhenOnlyCSIWrites(t *testing.T) {
 	s := newWriteSetup(t)
 	s.wr.roles = roleList("")
-	srv := httptest.NewServer(newServer("127.0.0.1:0", s.wr.audit, s.wr.read, s.wr).Handler)
+	srv := httptest.NewServer(newServer("127.0.0.1:0", s.wr.read, s.wr).Handler)
 	defer srv.Close()
 	req, err := http.NewRequest(http.MethodPost, srv.URL+apiPrefix+"luns", strings.NewReader(lunBody))
 	if err != nil {

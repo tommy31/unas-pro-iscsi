@@ -143,8 +143,8 @@ func TestUpdateHostGroup(t *testing.T) {
 	if strings.Count(luns, `"hostGroupIds":["`+hostGroupID(testTarget)+`"]`) != 2 {
 		t.Errorf("both LUNs should be exported by the group: %s", luns)
 	}
-	if !strings.Contains(s.audit.String(), `"method":"PATCH"`) {
-		t.Errorf("the change is missing from the audit: %s", s.audit.String())
+	if !strings.Contains(s.journal.String(), "INFO applied PATCH ") {
+		t.Errorf("the change is missing from the journal: %s", s.journal.String())
 	}
 }
 

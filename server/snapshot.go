@@ -225,7 +225,7 @@ func (wr *writer) snapshot(b backstore, scheduled bool) (snapshotJSON, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return snapshotJSON{}, fmt.Errorf("snapshot directory of %s: %w", b.Name, err)
 	}
-	created := wr.audit.now().UTC().Truncate(time.Second)
+	created := wr.now().UTC().Truncate(time.Second)
 	id := created.Format(snapshotLayout)
 	if scheduled {
 		id += scheduledSuffix

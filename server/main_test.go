@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -13,6 +14,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -26,14 +28,40 @@ const (
 	imageSize  = 1 << 20
 )
 
-// fixedNow returns a constant time so recorded lines are predictable.
+// fixedNow returns a constant time so that what depends on the clock is predictable.
 func fixedNow() time.Time { return time.Date(2026, 12, 24, 12, 0, 0, 0, time.UTC) }
 
-// failingWriter always fails, to exercise the record error path.
-type failingWriter struct{}
+// journal collects what the service logs during a test: the lines systemd keeps on the NAS.
+type journal struct {
+	mu   sync.Mutex
+	text bytes.Buffer
+}
 
-// Write reports a full disk.
-func (failingWriter) Write([]byte) (int, error) { return 0, errors.New("disk full") }
+// Write adds what the logger sends.
+func (j *journal) Write(p []byte) (int, error) {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	return j.text.Write(p)
+}
+
+// String returns everything logged so far.
+func (j *journal) String() string {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	return j.text.String()
+}
+
+// applied counts the changes the service says it applied.
+func (j *journal) applied() int { return strings.Count(j.String(), "INFO applied ") }
+
+// captureJournal sends the log of the service to a journal until the test ends.
+func captureJournal(t *testing.T) *journal {
+	t.Helper()
+	j, before := &journal{}, log.Writer()
+	log.SetOutput(j)
+	t.Cleanup(func() { log.SetOutput(before) })
+	return j
+}
 
 // put writes one fake configfs attribute, creating its parent directories.
 func put(t *testing.T, path, content string) {
@@ -83,12 +111,12 @@ func fakeLIO(t *testing.T) string {
 	return root
 }
 
-// testServer serves the API over a fake LIO tree and returns what it records.
-func testServer(t *testing.T, root string, nics func() (map[string][]net.IP, error)) (*httptest.Server, *bytes.Buffer) {
+// testServer serves the API over a fake LIO tree and returns what it logs.
+func testServer(t *testing.T, root string, nics func() (map[string][]net.IP, error)) (*httptest.Server, *journal) {
 	t.Helper()
-	out := &bytes.Buffer{}
+	out := captureJournal(t)
 	a := api{readRoles: []string{"owner"}, lio: lioReader{root: root}, poolID: testPool, nics: nics, extents: fileExtents}
-	srv := httptest.NewServer(newServer("127.0.0.1:0", &recorder{out: out, now: fixedNow}, a, nil).Handler)
+	srv := httptest.NewServer(newServer("127.0.0.1:0", a, nil).Handler)
 	t.Cleanup(srv.Close)
 	return srv, out
 }
@@ -288,9 +316,8 @@ func TestSystemNICs(t *testing.T) {
 	}
 }
 
-// TestCallsAreRefusedWithoutRecording checks every rejection of a call.
-func TestCallsAreRefusedWithoutRecording(t *testing.T) {
-	big := `{"name":"` + strings.Repeat("a", maxBodyBytes) + `"}`
+// TestCallsAreRefused checks the calls the service rejects before it looks at them.
+func TestCallsAreRefused(t *testing.T) {
 	cases := []struct {
 		name, method, path, body, user string
 		status                         int
@@ -298,8 +325,6 @@ func TestCallsAreRefusedWithoutRecording(t *testing.T) {
 	}{
 		{"no user", http.MethodGet, "/api/v2/iscsi/luns", "", "", http.StatusForbidden, "ErrForbidden"},
 		{"method", http.MethodPut, "/api/v2/iscsi/luns", `{}`, testUser, http.StatusMethodNotAllowed, "ErrMethodNotAllowed"},
-		{"invalid json", http.MethodPost, "/api/v2/iscsi/luns", `{"name":`, testUser, http.StatusBadRequest, "ErrBadRequest"},
-		{"too large", http.MethodPost, "/api/v2/iscsi/luns", big, testUser, http.StatusRequestEntityTooLarge, "ErrBadRequest"},
 	}
 	for _, c := range cases {
 		srv, out := testServer(t, fakeLIO(t), oneNIC)
@@ -307,49 +332,33 @@ func TestCallsAreRefusedWithoutRecording(t *testing.T) {
 		if status != c.status || errCode(t, body) != c.code {
 			t.Errorf("%s: got %d %s, want %d %s", c.name, status, body, c.status, c.code)
 		}
-		if out.Len() != 0 {
-			t.Errorf("%s: refused call was recorded: %s", c.name, out.String())
+		if strings.Contains(out.String(), "unknown call") {
+			t.Errorf("%s: refused call was logged as an unknown call: %s", c.name, out.String())
 		}
 	}
 }
 
-// TestChangesAreRecordedWithoutHeaders checks that a change is refused, recorded, and leaks no header.
-func TestChangesAreRecordedWithoutHeaders(t *testing.T) {
+// TestUnknownCallsAnswer501AndKeepNoBody checks that a call the service does not know is refused, and
+// that the journal keeps its method and path only: no body, no header.
+func TestUnknownCallsAnswer501AndKeepNoBody(t *testing.T) {
 	srv, out := testServer(t, fakeLIO(t), oneNIC)
-	status, body := do(t, srv, http.MethodPost, "/api/v2/iscsi/luns", `{"name":"vm2","quota":10}`, testUser)
-	if status != http.StatusNotImplemented || errCode(t, body) != "ErrNotImplemented" {
-		t.Fatalf("got %d %s, want 501 ErrNotImplemented", status, body)
+	for _, body := range []string{`{"name":"vm2","quota":10}`, `{"name":`} {
+		status, answer := do(t, srv, http.MethodPost, "/api/v2/iscsi/luns", body, testUser)
+		if status != http.StatusNotImplemented || errCode(t, answer) != "ErrNotImplemented" {
+			t.Fatalf("POST %s: got %d %s, want 501 ErrNotImplemented", body, status, answer)
+		}
 	}
-	status, _ = do(t, srv, http.MethodDelete, "/api/v2/iscsi/luns/"+testSerial, "", testUser)
-	if status != http.StatusNotImplemented {
+	if status, _ := do(t, srv, http.MethodDelete, "/api/v2/iscsi/luns/"+testSerial, "", testUser); status != http.StatusNotImplemented {
 		t.Fatalf("DELETE got %d, want 501", status)
 	}
-	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
-	if len(lines) != 2 {
-		t.Fatalf("recorded %d lines, want 2: %s", len(lines), out.String())
+	logged := out.String()
+	if strings.Count(logged, `INFO unknown call POST "/api/v2/iscsi/luns"`) != 2 || !strings.Contains(logged, "INFO unknown call DELETE") {
+		t.Errorf("the journal must name the three calls: %s", logged)
 	}
-	var first exchange
-	if err := json.Unmarshal([]byte(lines[0]), &first); err != nil {
-		t.Fatal(err)
-	}
-	if first.Method != http.MethodPost || first.Path != "/api/v2/iscsi/luns" || string(first.Body) != `{"name":"vm2","quota":10}` {
-		t.Errorf("unexpected record %s", lines[0])
-	}
-	if strings.Contains(lines[1], `"body"`) {
-		t.Errorf("bodyless call recorded a body: %s", lines[1])
-	}
-	if strings.Contains(out.String(), "secret-session-token") || strings.Contains(out.String(), testUser) {
-		t.Errorf("a header value was recorded: %s", out.String())
-	}
-}
-
-// TestRecordFailureAnswers500 checks that a call that cannot be recorded is reported.
-func TestRecordFailureAnswers500(t *testing.T) {
-	rec := &recorder{out: failingWriter{}, now: fixedNow}
-	resp := httptest.NewRecorder()
-	rec.ServeHTTP(resp, httptest.NewRequest(http.MethodPost, "/api/v2/iscsi/luns", strings.NewReader(`{}`)))
-	if resp.Code != http.StatusInternalServerError || errCode(t, resp.Body.String()) != "ErrInternal" {
-		t.Errorf("got %d %s, want 500 ErrInternal", resp.Code, resp.Body.String())
+	for _, private := range []string{"vm2", "secret-session-token", testUser} {
+		if strings.Contains(logged, private) {
+			t.Errorf("%q was logged: %s", private, logged)
+		}
 	}
 }
 
@@ -378,14 +387,14 @@ func TestLoopbackAddr(t *testing.T) {
 func validSettings(t *testing.T) settings {
 	t.Helper()
 	return settings{
-		addr: "127.0.0.1:0", recordPath: filepath.Join(t.TempDir(), "exchanges.jsonl"),
+		addr:     "127.0.0.1:0",
 		configfs: fakeLIO(t), poolID: testPool, readRoles: "owner",
 	}
 }
 
-// TestRefusesRolesThatMayNotRead checks that only a reader role gets an answer, and that a refused call is not recorded.
+// TestRefusesRolesThatMayNotRead checks that only a reader role gets an answer, and that a refused call changes nothing.
 func TestRefusesRolesThatMayNotRead(t *testing.T) {
-	srv, recorded := testServer(t, fakeLIO(t), oneNIC)
+	srv, logged := testServer(t, fakeLIO(t), oneNIC)
 	paths := []string{"luns", "host-groups", "host-groups/unknown/chap", "luns/unknown/snapshots", "not-a-route"}
 	for _, role := range []string{"viewer", "admin", ""} {
 		for _, path := range paths {
@@ -405,8 +414,8 @@ func TestRefusesRolesThatMayNotRead(t *testing.T) {
 			}
 		}
 	}
-	if recorded.Len() != 0 {
-		t.Errorf("refused calls were recorded: %s", recorded)
+	if logged.applied() != 0 {
+		t.Errorf("refused calls were applied: %s", logged)
 	}
 	if status, _ := do(t, srv, http.MethodGet, apiPrefix+"luns", "", "user-1"); status != http.StatusOK {
 		t.Errorf("reader role: got %d, want 200", status)
@@ -419,10 +428,8 @@ func TestRunRejectsBadSettings(t *testing.T) {
 	put(t, file, "x")
 	cases := map[string]func(s *settings){
 		"not loopback":            func(s *settings) { s.addr = "0.0.0.0:16090" },
-		"no record file":          func(s *settings) { s.recordPath = "" },
 		"no reader role":          func(s *settings) { s.readRoles = "" },
 		"writer that cannot read": func(s *settings) { s.writeRoles = "admin" },
-		"unwritable record file":  func(s *settings) { s.recordPath = filepath.Join(file, "x.jsonl") },
 		"pool id not a UUID":      func(s *settings) { s.poolID = "../etc" },
 		"configfs missing":        func(s *settings) { s.configfs = filepath.Join(file, "missing") },
 		"configfs not a dir":      func(s *settings) { s.configfs = file },
@@ -450,8 +457,8 @@ func TestRunReportsListenFailure(t *testing.T) {
 	}
 }
 
-// TestRunStopsOnCancelAndCreatesPrivateFile checks shutdown and the record file mode.
-func TestRunStopsOnCancelAndCreatesPrivateFile(t *testing.T) {
+// TestRunStopsOnCancel checks that the service starts and shuts down when its context ends.
+func TestRunStopsOnCancel(t *testing.T) {
 	s := validSettings(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
@@ -464,12 +471,5 @@ func TestRunStopsOnCancelAndCreatesPrivateFile(t *testing.T) {
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("run did not stop after cancel")
-	}
-	info, err := os.Stat(s.recordPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if info.Mode().Perm() != 0o600 {
-		t.Errorf("record file mode = %o, want 600", info.Mode().Perm())
 	}
 }
