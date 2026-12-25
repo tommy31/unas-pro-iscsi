@@ -2,7 +2,7 @@
 # Test s3-install.sh against fake systemctl, rclone, curl, ss, mountpoint, id and runuser, and the real openssl.
 # Each case runs a copy of the script pointed at its own temporary root: nothing is written outside it.
 # Usage (the script under test requires root, so run it in a container):
-#   docker run --rm -v "$PWD:/repo:ro" debian:trixie bash /repo/tests/test-s3-install.sh
+#   docker run --rm -v "$PWD:/repo:ro" debian:trixie bash /repo/features/s3/tests/test-s3-install.sh
 set -uo pipefail
 
 NAS=$(cd "$(dirname "$0")/../nas" && pwd)

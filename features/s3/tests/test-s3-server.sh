@@ -2,8 +2,8 @@
 # Test the S3 server for real. The container plays the NAS: a real systemd runs the unit installed by the
 # unmodified s3-install.sh, with the rclone release the NAS ships, and S3 clients talk to it over HTTPS.
 # Usage, from the root of the repository (systemd needs a privileged container; it is disposable):
-#   docker build -q -t unas-s3-test -f tests/s3-server.Dockerfile tests
-#   docker run --rm --privileged --cgroupns=private --tmpfs /run --tmpfs /run/lock -v "$PWD:/repo:ro" unas-s3-test bash /repo/tests/test-s3-server.sh
+#   docker build -q -t unas-s3-test -f features/s3/tests/s3-server.Dockerfile features/s3/tests
+#   docker run --rm --privileged --cgroupns=private --tmpfs /run --tmpfs /run/lock -v "$PWD:/repo:ro" unas-s3-test bash /repo/features/s3/tests/test-s3-server.sh
 # The script starts as the first process of the container and hands over to systemd, which runs it again as a
 # unit (argument "run") and ends the container with its status.
 set -uo pipefail

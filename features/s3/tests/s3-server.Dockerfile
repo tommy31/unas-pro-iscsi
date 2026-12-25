@@ -1,4 +1,4 @@
-# Image of tests/test-s3-server.sh: Debian 13 with the systemd of the NAS, the rclone release the NAS ships,
+# Image of features/s3/tests/test-s3-server.sh: Debian 13 with the systemd of the NAS, the rclone release the NAS ships,
 # taken from its official image, and two S3 clients (the AWS CLI, and rclone itself).
 FROM rclone/rclone:1.74.4 AS rclone
 

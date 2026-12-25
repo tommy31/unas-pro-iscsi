@@ -3,7 +3,7 @@
 # commands that would change the host (systemctl, nginx, targetctl, rmmod, apt-get, dpkg-query) are fakes
 # that record their calls. Each case runs a copy of the script pointed at its own temporary root.
 # Usage (it mounts file systems, so run it in a privileged, disposable container):
-#   docker run --rm --privileged -v "$PWD:/repo:ro" debian:trixie bash /repo/tests/test-uninstall.sh
+#   docker run --rm --privileged -v "$PWD:/repo:ro" debian:trixie bash /repo/platform/tests/test-uninstall.sh
 set -uo pipefail
 
 NAS=$(cd "$(dirname "$0")/../nas" && pwd)
