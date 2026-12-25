@@ -67,9 +67,9 @@ test("a server that runs: the buckets at /s3, a bucket at /s3/<bucket>/, a folde
 test("the page and the pieces it is made of carry the paths of their files", async () => {
   const { renderer } = await openS3("/s3/photos/", running());
   assert.deepEqual([...new Set(marks(renderer))].sort(), [
-    "pages/s3/BucketBrowser", "pages/s3/BucketDetails", FILES.icon, "pages/s3/CopyButton", "pages/s3/ObjectTable", FILE, "pages/s3/UploadButton",
+    "pages/s3/BucketBrowser", "pages/s3/BucketDetails", FILES.icon, "pages/s3/CopyButton", "pages/s3/ObjectTable", FILE, "pages/s3/UploadButton", "pages/secrets/SecretIcon",
   ].sort());
-  assert.deepEqual([...new Set(marks((await openS3("/s3", running())).renderer))].sort(), [FILES.icon, "pages/s3/BucketList", FILE]);
+  assert.deepEqual([...new Set(marks((await openS3("/s3", running())).renderer))].sort(), [FILES.icon, "pages/s3/BucketList", FILE, "pages/secrets/SecretIcon"]);
 });
 
 test("an API that fails, or gives a state the kit does not know, shows on the page and in the state of this file", async () => {
