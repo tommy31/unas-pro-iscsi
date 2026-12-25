@@ -1,7 +1,7 @@
 #!/bin/bash
 # Copy the kit to a UNAS over SSH: scripts, units, nginx rules, settings, kernel modules, the service
 # binary and the override of the Drive interface. Nothing is installed or started: run create-lun-storage.sh (once) and install.sh on the NAS
-# afterwards.
+# afterwards. A unit or an nginx rule that no script of the kit names is not copied: nothing would install it.
 # The files for the NAS are in platform/nas and in the nas directory of each feature. They all land in
 # one directory of the NAS: scripts at its root, units in units/, nginx rules in nginx/, helpers in ui/.
 # Usage: ./deploy.sh root@<nas address> [ssh options...]
@@ -31,20 +31,36 @@ send() {
         || fail "could not copy to $TARGET:$to; see the error above"
 }
 
-# List what the platform and the features send to the NAS: MEMBERS for tar, SCRIPTS to make executable.
+# Tell whether a script of the kit names this unit or nginx rule: a file that no script names is one
+# that nothing installs on the NAS.
+named_by_a_script() {
+    grep -q -F -- "$(basename "$1")" "$HERE"/platform/nas/*.sh "$HERE"/features/*/nas/*.sh
+}
+
+# List what the platform and the features send to the NAS: MEMBERS for tar, SCRIPTS to make executable,
+# SKIPPED for the units and nginx rules left out because no script of the kit installs them.
 # Two directories holding the same file would overwrite each other on the NAS: that stops the copy.
 collect() {
     local dir path seen duplicates
     MEMBERS=()
     SCRIPTS=""
+    SKIPPED=""
     seen=""
     for dir in "$HERE/platform/nas" "$HERE"/features/*/nas; do
         [ -d "$dir" ] || continue
         MEMBERS+=(-C "$dir")
-        for path in "$dir"/*.sh "$dir/units" "$dir/nginx" "$dir/ui"; do
+        for path in "$dir"/*.sh "$dir/ui"; do
             [ -e "$path" ] || continue
             MEMBERS+=("$(basename "$path")")
             case $path in *.sh) SCRIPTS="$SCRIPTS $(basename "$path")" ;; esac
+        done
+        for path in "$dir"/units/* "$dir"/nginx/*; do
+            [ -f "$path" ] || continue
+            if named_by_a_script "$path"; then
+                MEMBERS+=("${path#"$dir"/}")
+            else
+                SKIPPED="$SKIPPED ${path#"$HERE"/}"
+            fi
         done
         seen="$seen$(cd "$dir" && find . -type f ! -name .DS_Store ! -path '*/__pycache__/*' \
             \( -name '*.sh' -o -path './units/*' -o -path './nginx/*' -o -path './ui/*' \))
@@ -83,4 +99,7 @@ remote "cd '$BASE' && chmod 755 $SCRIPTS ui/unas-kitd ${SECRETS_BINARY:+ui/$SECR
     || fail "the files on $TARGET do not match; run deploy.sh again"
 
 echo "deploy: files copied to $TARGET:$BASE for kernel $KERNEL."
+for path in $SKIPPED; do
+    echo "deploy: not copied: $path (no script of the kit installs it)"
+done
 echo "deploy: next, on the NAS: bash $BASE/create-lun-storage.sh (first install only), then bash $BASE/install.sh"

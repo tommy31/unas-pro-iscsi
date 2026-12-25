@@ -154,6 +154,19 @@ run_deploy root@nas
 check "stops, names the file" failed_with "same file is in two nas directories.*units/unas-s3.service"
 check "ssh never called" ssh_untouched
 
+echo "== a unit and a rule that no script installs"
+new_case
+mkdir -p "$TREE/features/draft/nas/units" "$TREE/features/draft/nas/nginx"
+touch "$TREE/features/draft/nas/units/unas-draft.service" "$TREE/features/draft/nas/nginx/shared-runnable-draft.conf"
+run_deploy root@nas
+check "exit status 0" succeeded
+check "the unit is not copied" test ! -e "$BASE/units/unas-draft.service"
+check "the rule is not copied" test ! -e "$BASE/nginx/shared-runnable-draft.conf"
+check "says which unit was left out" grep -q "not copied: features/draft/nas/units/unas-draft.service" "$TREE/output"
+check "says which rule was left out" grep -q "not copied: features/draft/nas/nginx/shared-runnable-draft.conf" "$TREE/output"
+check "the units of the kit are still copied" test -r "$BASE/units/unas-kitd.service"
+check "the rules of the kit are still copied" test -r "$BASE/nginx/shared-runnable-iscsi-csi.conf"
+
 echo "== first copy, with SSH options"
 new_case
 mkdir "$TREE/features/iscsi/nas/ui/__pycache__" && touch "$TREE/features/iscsi/nas/ui/__pycache__/lio_apply.pyc"
