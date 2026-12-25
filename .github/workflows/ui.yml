@@ -1,0 +1,43 @@
+name: ui
+
+# Checks of the Drive interface override: its tests with the real React 18, and its build.
+# Runs on pull requests and pushes to main that touch it.
+on:
+  pull_request:
+    paths:
+      - "ui/**"
+      - ".github/workflows/ui.yml"
+  push:
+    branches: [main]
+    paths:
+      - "ui/**"
+      - ".github/workflows/ui.yml"
+
+permissions:
+  contents: read
+
+# A new push replaces the checks still running on the same pull request. Runs on main are never
+# cancelled: each commit keeps its own result.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  # Proves that every file of the override passes its tests and that the assembled script is valid.
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The same commands as docs/drive-ui.md, in the same image: the tests load the script with the
+      # React that Drive ships, 18.3.1.
+      - name: Run the tests
+        run: |
+          docker run --rm -v "$PWD/ui:/src:ro" node:22-alpine sh -c 'mkdir /deps && cd /deps && npm install --silent --no-audit --no-fund react@18.3.1 react-test-renderer@18.3.1 && NODE_PATH=/deps/node_modules node --test "/src/tests/**/*.test.js"'
+
+      - name: Build the script
+        run: docker run --rm -v "$PWD/ui:/src:ro" node:22-alpine node /src/build.js /tmp/out
