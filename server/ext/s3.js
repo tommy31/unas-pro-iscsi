@@ -1,4 +1,4 @@
-// unas-pro-iscsi S3 page of the UniFi Drive web UI. Not shipped by Ubiquiti.
+// unas-pro-kit S3 page of the UniFi Drive web UI. Not shipped by Ubiquiti.
 // Adds an S3 entry to the navigation rail of Drive, next to iSCSI, and shows a
 // page over the content of Drive: the state of the S3 server, its buckets and
 // what they hold, in the layout and the look of the iSCSI screen of Drive.
@@ -59,7 +59,7 @@
     },
     not_configured: {
       ball: "neutral", label: "Not Set Up",
-      steps: ["Create a shared drive for the buckets in Drive. In nas/settings.env of unas-pro-iscsi, set S3_SHARE to its name and " +
+      steps: ["Create a shared drive for the buckets in Drive. In platform/nas/settings.env of unas-pro-kit, set S3_SHARE to its name and " +
         "S3_HOSTS to the addresses the clients will use. Then, from the workstation:", "./deploy.sh root@<address of the NAS>",
         "ssh root@<address of the NAS> 'bash /persistent/unas-iscsi/s3-install.sh'"]
     },
@@ -484,7 +484,7 @@
     link.setAttribute("role", "link");
     link.setAttribute("tabindex", "0");
     link.setAttribute("aria-label", "S3");
-    link.setAttribute("title", "S3 (added by unas-pro-iscsi)");
+    link.setAttribute("title", "S3 (added by unas-pro-kit)");
     if (link.tagName === "A") {
       link.setAttribute("href", HOME);
     }
@@ -914,7 +914,7 @@
       })));
     }
     groups.appendChild(group("S3 Server", serverLines()));
-    [search, create, groups, foot, block("div", "grow"), block("div", "origin", "Added by unas-pro-iscsi, not by Ubiquiti.")].forEach(function (node) {
+    [search, create, groups, foot, block("div", "grow"), block("div", "origin", "Added by unas-pro-kit, not by Ubiquiti.")].forEach(function (node) {
       side.appendChild(node);
     });
   }
@@ -1726,8 +1726,8 @@
   // as it is: no entry, no page. Any other failure is shown on the page.
   function start() {
     if (window[GUARD] !== true) {
-      console.error("unas-pro-iscsi: the S3 page is not added, because the loader of the extension did not set its history guard. " +
-        "Install the current nas/nginx/shared-runnable-iscsi-ext.conf on the NAS.");
+      console.error("unas-pro-kit: the S3 page is not added, because the loader of the extension did not set its history guard. " +
+        "Install the current platform/nas/nginx/shared-runnable-iscsi-ext.conf on the NAS.");
       return;
     }
     call("GET", "status").then(function (status) {

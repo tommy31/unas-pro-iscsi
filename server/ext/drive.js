@@ -1,4 +1,4 @@
-// unas-pro-iscsi extension of the UniFi Drive web UI. Not shipped by Ubiquiti.
+// unas-pro-kit extension of the UniFi Drive web UI. Not shipped by Ubiquiti.
 // Shows a panel while an iSCSI editor of Drive is open: CHAP for a host group;
 // for a LUN, the CHAP of its host groups, then its snapshots and their
 // schedule. The panel floats above the page instead of living inside
@@ -119,7 +119,7 @@
 
   // Ends a panel with its origin and shows it.
   function finishPanel(panel) {
-    panel.appendChild(element("div", "margin-top:12px;font-size:11px;color:#8a9099", "Added by unas-pro-iscsi, not by Ubiquiti."));
+    panel.appendChild(element("div", "margin-top:12px;font-size:11px;color:#8a9099", "Added by unas-pro-kit, not by Ubiquiti."));
     document.body.appendChild(panel);
     placePanel();
   }
