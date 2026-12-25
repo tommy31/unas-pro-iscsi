@@ -56,6 +56,8 @@ type api struct {
 	poolID  string
 	nics    func() (map[string][]net.IP, error)
 	extents func(ctx context.Context, path string) ([]extent, error)
+	// metrics serves the dashboard figures when it is set.
+	metrics *metrics
 }
 
 // hostGroupID derives a stable, URL-safe identifier from a target IQN.
