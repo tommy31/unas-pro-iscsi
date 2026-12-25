@@ -8,6 +8,7 @@ import (
 	"html/template"
 	"log"
 	"net/http"
+	"strings"
 )
 
 const (
@@ -70,6 +71,8 @@ func (a api) frameGet(w http.ResponseWriter, req *http.Request) {
 		fieldFrame(w, theme, "", "")
 	case "edit":
 		a.editFrame(w, req, t, theme)
+	case "restore":
+		restoreFrame(w, theme, "")
 	default:
 		messageFrame(w, http.StatusForbidden, theme, expiredMessage)
 	}
@@ -132,7 +135,7 @@ func (a api) frameSave(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	req.Body = http.MaxBytesReader(w, req.Body, maxSaveBody)
-	if err := req.ParseForm(); err != nil {
+	if err := parseSaveForm(req); err != nil {
 		messageFrame(w, http.StatusRequestEntityTooLarge, "light", "the form is larger than 128 KiB or not valid")
 		return
 	}
@@ -150,7 +153,19 @@ func (a api) frameSave(w http.ResponseWriter, req *http.Request) {
 		frameError(w, req, "light", err)
 		return
 	}
+	if t.action == "restore" {
+		a.restoreBundle(w, req, t, theme)
+		return
+	}
 	a.saveValue(w, req, t, theme)
+}
+
+// parseSaveForm reads the form of the save route: the value field as a plain form, a restore with its file.
+func parseSaveForm(req *http.Request) error {
+	if strings.HasPrefix(req.Header.Get("Content-Type"), "multipart/form-data") {
+		return req.ParseMultipartForm(maxSaveBody)
+	}
+	return req.ParseForm()
 }
 
 // saveValue stores the typed value as {"value": v}, creating only when the ticket says so. A refused

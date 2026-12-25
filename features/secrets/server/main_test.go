@@ -34,6 +34,7 @@ var everyRoute = []routeCall{
 	{http.MethodPost, apiPrefix + "describe"},
 	{http.MethodPost, apiPrefix + "tickets"},
 	{http.MethodPost, apiPrefix + "delete"},
+	{http.MethodGet, apiPrefix + "backup?ticket=x"},
 	{http.MethodGet, apiPrefix + "frame?ticket=x&theme=light"},
 	{http.MethodPost, apiPrefix + "frame/save"},
 	{http.MethodGet, apiPrefix + "frame/save"},
