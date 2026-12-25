@@ -11,7 +11,7 @@ import (
 
 const (
 	testVolume = "pvc-0a1b2c3d-1111-2222-3333-444455556666"
-	testNode   = "iqn.2017-11.dev.talos:b9291cef72329cd39327d8e7d5e7466f"
+	testNode   = "iqn.2017-11.dev.talos:0123456789abcdef0123456789abcdef"
 	otherNode  = "iqn.2017-11.dev.talos:00000000000000000000000000000001"
 )
 

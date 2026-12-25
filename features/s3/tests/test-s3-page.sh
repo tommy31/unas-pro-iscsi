@@ -65,7 +65,7 @@ wait_port() {
 
 # Create what s3-install.sh creates on the NAS: the certificate, one key pair, the settings.
 prepare() {
-    mkdir -p "$WORK/s3" "$WORK/configfs" "$WORK/luns" "$ROOT/2004/01" "$ROOT/#recycle" "$ROOT/videos_famille"
+    mkdir -p "$WORK/s3" "$WORK/configfs" "$WORK/luns" "$ROOT/2004/01" "$ROOT/#recycle" "$ROOT/family_videos"
     : > "$WORK/helper.py"
     head -c 4096 /dev/urandom > "$ROOT/2004/01/IMG_0001.JPG"
     head -c 1000 /dev/urandom > "$ROOT/2004/01/IMG_0002.JPG"
@@ -113,12 +113,12 @@ check_reads() {
     check "a role that is not allowed reads nothing" answers 403 '' viewer GET buckets
     check "buckets lists a folder named as a year" answers 200 '"name":"2004"' owner GET buckets
     check "buckets lists a folder whose name starts with #" answers 200 '"name":"#recycle"' owner GET buckets
-    check "buckets lists a folder with an underscore" answers 200 '"name":"videos_famille"' owner GET buckets
+    check "buckets lists a folder with an underscore" answers 200 '"name":"family_videos"' owner GET buckets
     check "objects of a bucket gives its folders" answers 200 '"folders":["01/"]' owner GET 'buckets/2004/objects?prefix='
     check "objects of a folder gives its objects with their size" answers 200 '"key":"01/IMG_0001.JPG","size":4096' owner GET 'buckets/2004/objects?prefix=01%2F'
     check "a bucket whose name starts with # opens" answers 200 '"key":"old.txt","size":10' owner GET 'buckets/%23recycle/objects?prefix='
     check "usage counts the objects and their bytes" answers 200 '"objects":2,"bytes":5096,"complete":true' owner GET 'buckets/2004/usage'
-    check "usage of an empty bucket is zero" answers 200 '"objects":0,"bytes":0,"complete":true' owner GET 'buckets/videos_famille/usage'
+    check "usage of an empty bucket is zero" answers 200 '"objects":0,"bytes":0,"complete":true' owner GET 'buckets/family_videos/usage'
     check "a bucket that does not exist is not found" answers 404 '' owner GET 'buckets/nothing-here/objects?prefix='
     check "the certificate is the one of the server" bash -c "curl -s -H 'X-UserId: t' -H 'X-UserRole: owner' $API/certificate | cmp -s - '$WORK/s3/tls.crt'"
 }
