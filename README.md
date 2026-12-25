@@ -14,9 +14,11 @@ Status: experimental. Supported hardware and versions: [Compatibility](docs/inst
 | S3 | a Drive shared drive served over S3 and HTTPS, and an S3 page in Drive | on request | [features/s3](features/s3/README.md) |
 | Kubernetes | one LUN per PersistentVolume, through a CSI driver and its Helm chart | on request | [features/kubernetes](features/kubernetes/README.md) |
 
-![The iSCSI screen of UniFi Drive, listing two LUNs served by LIO](docs/images/drive-iscsi-luns.png)
+![The iSCSI screen of UniFi Drive, listing five LUNs served by LIO](docs/images/drive-iscsi-luns.png)
 
 ![The S3 page in Drive, at /drive/s3: the list of the buckets](docs/images/drive-s3-buckets.png)
+
+![The page of a bucket in Drive: its objects in a table and its connection details](docs/images/drive-s3-bucket-files.png)
 
 ## How it hooks into UniFi OS
 
