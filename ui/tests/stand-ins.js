@@ -2,7 +2,7 @@
 // components with the names Drive gives its own, a router, a menu, a layout, and a NAS that answers
 // the API of the kit. The tests load the script as build.js assembles it, with the real React 18.
 // Usage, in a disposable container (each test file follows the path of the file it tests):
-//   docker run --rm -v "$PWD/experiments/react-override:/src:ro" node:22-alpine sh -c \
+//   docker run --rm -v "$PWD/ui:/src:ro" node:22-alpine sh -c \
 //     'mkdir /deps && cd /deps && npm install --silent --no-audit --no-fund react@18.3.1 react-test-renderer@18.3.1 \
 //      && NODE_PATH=/deps/node_modules node --test --experimental-test-coverage "/src/tests/**/*.test.js"'
 "use strict";
@@ -35,7 +35,7 @@ function place(script, file) {
   return file;
 }
 
-// Returns a script as apply.sh installs it: with the name of the chunk list of this Drive.
+// Returns a script as nginx-apply.sh installs it: with the name of the chunk list of this Drive.
 function installed(script) {
   return script.replaceAll("@DRIVE_CHUNKS@", CHUNKS);
 }
@@ -506,9 +506,6 @@ Object.assign(MODULES, {
     const Folder = (props) => host("svg", { "data-folder": props.variant });
     Folder.displayName="FolderIcon__StyledFolderIcon";
     module.exports = { A: Folder };
-  },
-  90127: function (module) {
-    module.exports = { A: (props) => host("svg", { "data-icon":"MinusSecondaryIcon", width: props.size }) };
   },
   90119: function (module) {
     // The router, again: v7_relativeSplatPath. The function of Drive that gives the way to go to an address.

@@ -1,6 +1,6 @@
 #!/bin/bash
-# Copy the kit to a UNAS over SSH: scripts, units, nginx rules, settings, kernel modules and the service
-# binary. Nothing is installed or started: run create-lun-storage.sh (once) and install.sh on the NAS
+# Copy the kit to a UNAS over SSH: scripts, units, nginx rules, settings, kernel modules, the service
+# binary and the override of the Drive interface. Nothing is installed or started: run create-lun-storage.sh (once) and install.sh on the NAS
 # afterwards.
 # The files for the NAS are in platform/nas and in the nas directory of each feature. They all land in
 # one directory of the NAS: scripts at its root, units in units/, nginx rules in nginx/, helpers in ui/.
@@ -11,6 +11,8 @@ set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 BASE=/persistent/unas-iscsi
 SETTINGS=$HERE/platform/nas/settings.env
+# What ui/build.js makes: the script nginx appends to the main script of Drive, and its mark.
+OVERRIDE="unas-kit-override.js unas-kit-override.js.sha256"
 
 # Print an error with its remediation and stop.
 fail() { echo "deploy: ERROR: $*" >&2; exit 1; }
@@ -61,13 +63,17 @@ SSH_OPTIONS=("$@")
 [ -r "$SETTINGS" ] || fail "missing platform/nas/settings.env; copy platform/nas/settings.env.example to it and set POOL_UUID"
 collect
 [ -x "$HERE/out/ui/unas-iscsid" ] || fail "missing out/ui/unas-iscsid; build the service first (see docs/installation.md)"
+for name in $OVERRIDE; do
+    [ -r "$HERE/out/ui/$name" ] || fail "missing out/ui/$name; build the interface override first: node ui/build.js (see docs/installation.md)"
+done
 KERNEL=$(remote uname -r) || fail "cannot run a command on $TARGET over SSH"
 MODULES=$HERE/out/modules/$KERNEL
 [ -r "$MODULES/SHA256SUMS" ] || fail "no modules built for the kernel of the NAS ($KERNEL) in out/modules; run features/iscsi/modules/build.sh (see docs/installation.md)"
 
 remote "mkdir -p '$BASE' && chmod 700 '$BASE' && mkdir -p '$BASE/ui' '$BASE/modules/$KERNEL'"
 send "$BASE" "${MEMBERS[@]}" -C "$(dirname "$SETTINGS")" settings.env
-send "$BASE/ui" -C "$HERE/out/ui" unas-iscsid
+# shellcheck disable=SC2086
+send "$BASE/ui" -C "$HERE/out/ui" unas-iscsid $OVERRIDE
 send "$BASE/modules/$KERNEL" -C "$MODULES" .
 remote "cd '$BASE' && chmod 755 $SCRIPTS ui/unas-iscsid && chmod 600 settings.env && cd 'modules/$KERNEL' && sha256sum --quiet -c SHA256SUMS" \
     || fail "the files on $TARGET do not match; run deploy.sh again"
