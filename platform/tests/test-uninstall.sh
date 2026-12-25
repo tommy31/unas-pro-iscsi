@@ -76,12 +76,13 @@ new_case() {
     CALLS=$ROOT/calls
     STATE=$ROOT/state
     BIN=$ROOT/bin
-    mkdir -p "$BASE/ui" "$UNITDIR/rtslib-fb-targetctl.service.d" "$NGINX_DIR" "$VOLUME" "$LUN_MOUNT" "$STATE" "$BIN" \
+    mkdir -p "$BASE/ui" "$UNITDIR/rtslib-fb-targetctl.service.d" "$UNITDIR/unas-kitd.service.d" "$NGINX_DIR" "$VOLUME" "$LUN_MOUNT" "$STATE" "$BIN" \
         "$ROOT/etc/rtslib-fb-target/backup" "$ROOT/root/.targetcli" "$ROOT/sys/module/ext4" "$ROOT/run" \
         "$CONFIGFS/iscsi/iqn.2026-12.lan.unas:t1/tpgt_1/acls/iqn.2026-12.lan.host:a"
     printf 'POOL_UUID=%s\n' "$UUID" > "$BASE/settings.env"
     touch "$BASE/install.sh" "$BASE/ui/unas-kitd" "$BASE/ui/throughput.json" "$BASE/saveconfig.json" \
         "$ROOT/etc/rtslib-fb-target/saveconfig.json" "$UNITDIR/rtslib-fb-targetctl.service.d/10-unas-iscsi.conf" \
+        "$UNITDIR/unas-kitd.service.d/10-csi.conf" \
         "$UNITDIR/ssh.service" "$NGINX_DIR/shared-runnable-drive.conf"
     for unit in $UNITS; do
         touch "$UNITDIR/$unit"
@@ -175,7 +176,7 @@ all_files_removed() {
     for unit in $UNITS; do
         [ ! -e "$UNITDIR/$unit" ] || return 1
     done
-    [ ! -e "$UNITDIR/rtslib-fb-targetctl.service.d" ] && [ ! -e "$ROOT/etc/rtslib-fb-target" ] && [ ! -e "$ROOT/root/.targetcli" ] \
+    [ ! -e "$UNITDIR/rtslib-fb-targetctl.service.d" ] && [ ! -e "$UNITDIR/unas-kitd.service.d" ] && [ ! -e "$ROOT/etc/rtslib-fb-target" ] && [ ! -e "$ROOT/root/.targetcli" ] \
         && [ ! -e "$LUN_MOUNT" ] && [ ! -e "$BASE" ] && [ -z "$(find "$NGINX_DIR" -name '*iscsi*' -o -name '*kit-override*')" ] \
         && [ ! -e "$ROOT/run/unas-kit-nginx.state" ]
 }

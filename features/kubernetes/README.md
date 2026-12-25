@@ -128,7 +128,7 @@ Limits:
 - `ReadWriteOnce` and filesystem only. No expansion, no snapshot, no clone.
 - A volume carries no topology: keep the pods on the nodes that run the plugin.
 - To close the volume API, remove `10-csi.conf` and run the restart of step 1 again: the rule is withdrawn. A firmware update removes that file too: redo step 1 afterwards.
-- `uninstall.sh` removes the rule and the token, not `10-csi.conf`. Remove that file before a new installation: with it and without the token, the service does not start.
+- `uninstall.sh` removes the rule, the token and `10-csi.conf`: redo step 1 after a new installation.
 - The certificate `ca.crt` is read when the controller starts: restart its `Deployment` after changing it.
 - Next to another iSCSI driver, such as `synology-csi`: the two share the `iscsid` of each node. This driver only opens and closes its own sessions. Its health port (`node.livenessPort`, 29761) must be free on the loopback of each node.
 
