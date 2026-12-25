@@ -1,5 +1,5 @@
 #!/bin/bash
-# Test secrets-install.sh and secrets-uninstall.sh against the real OpenBao of the pinned release, which the
+# Test secrets-install.sh, secrets-restore.sh and secrets-uninstall.sh against the real OpenBao of the pinned release, which the
 # test downloads once. The storage is real: a btrfs pool on a loop device, laid out like the NAS. systemctl is
 # a stand-in that mounts the data and starts the programs of the units as their users, and the Secrets API is
 # a stand-in that only answers on its port. The scripts write to /persistent, /etc, /mnt and the user list,
@@ -75,20 +75,25 @@ case $1 in
         fi
         ;;
     stop)
-        if [ "$2" = mnt-secrets.mount ] && [ ! -e "$SHIM/mount-busy" ]; then
-            umount /mnt/secrets
-        fi
+        case $2 in
+            mnt-secrets.mount) [ -e "$SHIM/mount-busy" ] || umount /mnt/secrets ;;
+            *.service) stop "$2" ;;
+        esac
         ;;
     restart)
         case $2 in
             unas-bao.service)
-                # The real unit requires the mount of its data.
+                # The real unit requires the mount of its data, and does not start without its key.
                 mountpoint -q /mnt/secrets || exit 1
+                stop "$2"
+                [ -e /persistent/unas-secrets/vault/unseal.key ] || exit 0
                 start "$2" unas-bao /persistent/unas-secrets/bin/bao server -config /persistent/unas-secrets/bao.hcl
                 ;;
             unas-secretsd.service)
-                # The real service refuses a token it cannot read, or that others can read.
-                [ "$(stat -c '%U %a' /persistent/unas-secrets/secretsd-token)" = "unas-secrets 600" ] || exit 1
+                # The real service refuses a token it cannot read, or that others can read. Without the key
+                # of the vault it starts locked and does not read its token.
+                [ ! -e /persistent/unas-secrets/vault/unseal.key ] \
+                    || [ "$(stat -c '%U %a' /persistent/unas-secrets/secretsd-token)" = "unas-secrets 600" ] || exit 1
                 start "$2" unas-secrets /persistent/unas-secrets/bin/unas-secretsd
                 ;;
             unas-kit-nginx.service)
@@ -147,12 +152,13 @@ new_case() {
     for user in unas-secrets unas-bao; do
         ! id -u "$user" > /dev/null 2>&1 || userdel "$user"
     done
-    rm -rf -- "$SECRETS" "$BASE" "$SHIM" "$STORE" "$UNITDIR/unas-bao.service" "$UNITDIR/unas-secretsd.service" "$UNITDIR/mnt-secrets.mount" "$STATE"
+    rm -rf -- "$SECRETS" "$BASE" "$SHIM" "$STORE" "$UNITDIR/unas-bao.service" "$UNITDIR/unas-secretsd.service" "$UNITDIR/mnt-secrets.mount" \
+        "$UNITDIR/unas-secrets-restore.path" "$UNITDIR/unas-secrets-restore.service" "$STATE"
     mkdir -p "$BASE/units" "$BASE/ui" "$UNITDIR" "$SHIM"
-    cp "$NAS/units/unas-bao.service" "$NAS/units/unas-secretsd.service" "$NAS/units/mnt-secrets.mount" "$BASE/units/"
+    cp "$NAS"/units/* "$BASE/units/"
     # The archive comes from the cache of the test; the pinned SHA-256 of the script still judges it.
     sed "s#^BAO_URL=.*#BAO_URL=file://$ARCHIVE#" "$NAS/secrets-install.sh" > "$BASE/secrets-install.sh"
-    cp "$NAS/secrets-uninstall.sh" "$BASE/"
+    cp "$NAS/secrets-uninstall.sh" "$NAS/secrets-restore.sh" "$BASE/"
     printf '#!/bin/sh\nexec python3 -m http.server --bind 127.0.0.1 16092\n' > "$BASE/ui/unas-secretsd"
     chmod 755 "$BASE/ui/unas-secretsd"
     touch "$UNITDIR/unas-kit-nginx.service"
@@ -166,6 +172,20 @@ write_settings() { printf 'POOL_UUID=%s\nSECRETS_HOSTS=%s\nSECRETS_PORT=%s\n' "$
 run_install() {
     bash "$BASE/secrets-install.sh" "$@" > /run/output 2>&1
     STATUS=$?
+}
+
+# Run the restore script, as its unit does once a backup is uploaded; keep what it printed and its status.
+run_restore() {
+    bash "$BASE/secrets-restore.sh" > /run/output 2>&1
+    STATUS=$?
+}
+
+# Leave a backup file in the restore directory, as the Secrets API does: from a key file and a token file.
+upload_backup() {
+    python3 -c 'import base64, json, sys
+key, token = open(sys.argv[1], "rb").read(), open(sys.argv[2]).read()
+print(json.dumps({"format": "unas-secrets-backup/1", "unseal_key": base64.b64encode(key).decode(), "api_token": token}))' "$1" "$2" > /run/bundle.json
+    install -m 0600 -o unas-secrets -g unas-secrets /run/bundle.json "$SECRETS/restore/bundle.json"
 }
 
 # Run the uninstall script, keep what it printed and its status.
@@ -307,13 +327,15 @@ check "data reserved to the vault user" owned "$STORE/data" unas-bao 700
 check "the vault wrote its data in the pool" bash -c "[ -n \"\$(ls -A $STORE/data)\" ]"
 check "no data on the persistent partition" test ! -e "$VAULT/data"
 check "no temporary mount of the pool left" bash -c "! ls -d /run/unas-secrets-top.* 2> /dev/null | grep -q . && [ \"\$(findmnt -rn -S $LOOP -o TARGET | wc -l)\" -eq 2 ]"
-check "key and certificate reserved to the vault user" owned "$VAULT" unas-bao 700
-check "key of the vault reserved to its user, 32 bytes" bash -c "[ \"\$(stat -c '%U %a %s' $VAULT/unseal.key)\" = 'unas-bao 600 32' ]"
+check "key and certificate of the vault user, open to the group of the Secrets API only" bash -c "[ \"\$(stat -c '%U %G %a' $VAULT)\" = 'unas-bao unas-secrets 750' ]"
+check "key of the vault: 32 bytes, read by the Secrets API for the backup, by no one else" bash -c "[ \"\$(stat -c '%U %G %a %s' $VAULT/unseal.key)\" = 'unas-bao unas-secrets 640 32' ]"
+check "restore directory reserved to the Secrets API" owned "$SECRETS/restore" unas-secrets 700
 check "private key of the certificate reserved to the vault user" owned "$VAULT/tls.key" unas-bao 600
 check "recovery key and root token reserved to root" owned "$SECRETS/init.json" root 600
 check "token of the Secrets API reserved to its user" owned "$SECRETS/secretsd-token" unas-secrets 600
-check "units installed" bash -c "cmp -s $NAS/units/unas-bao.service $UNITDIR/unas-bao.service && cmp -s $NAS/units/unas-secretsd.service $UNITDIR/unas-secretsd.service"
-check "units enabled" grep -qx "enable unas-bao.service unas-secretsd.service" "$SHIM/calls"
+check "units installed" bash -c "for unit in unas-bao.service unas-secretsd.service unas-secrets-restore.path unas-secrets-restore.service; do cmp -s $NAS/units/\$unit $UNITDIR/\$unit || exit 1; done"
+check "units enabled" grep -qx "enable unas-bao.service unas-secretsd.service unas-secrets-restore.path" "$SHIM/calls"
+check "restore directory watched" grep -qx "start unas-secrets-restore.path" "$SHIM/calls"
 check "vault open" "$BAO" status
 check "vault opens with the key file" bash -c "$BAO status -format=json | grep -q '\"type\": \"static\"'"
 check "token limited to the policy of the Secrets API" [ "$(token_field policies)" = "['unas-drive']" ]
@@ -385,12 +407,12 @@ done
 echo "== uninstall, data kept"
 run_uninstall --keep-data
 check "exit status 0" succeeded
-check "units removed" bash -c "[ ! -e $UNITDIR/unas-bao.service ] && [ ! -e $UNITDIR/unas-secretsd.service ] && [ ! -e $UNITDIR/mnt-secrets.mount ]"
+check "units removed" bash -c "! ls $UNITDIR | grep -qE '^(unas-bao|unas-secretsd|unas-secrets-restore|mnt-secrets)\.'"
 check "data unmounted, mount point removed" bash -c "! mountpoint -q $STORE && [ ! -e $STORE ]"
 check "subvolume of the vault kept" subvolume_exists
 check "services stopped" bash -c "! ss -Hltn | grep -qE ':(8200|8443|16092) '"
 check "nginx rule withdrawn" grep -qx "secrets off" "$STATE"
-check "binaries and configuration removed" bash -c "[ ! -e $SECRETS/bin ] && [ ! -e $SECRETS/bao.hcl ]"
+check "binaries, configuration and restore directory removed" bash -c "[ ! -e $SECRETS/bin ] && [ ! -e $SECRETS/bao.hcl ] && [ ! -e $SECRETS/restore ]"
 check "key, token and init.json kept" test -s "$VAULT/unseal.key" -a -s "$SECRETS/secretsd-token" -a -s "$SECRETS/init.json"
 check "kit untouched" test -e "$UNITDIR/unas-kit-nginx.service" -a -e "$BASE/secrets-install.sh"
 
@@ -403,19 +425,83 @@ check "key of the vault kept" cmp -s /run/unseal.key "$VAULT/unseal.key"
 echo "== the key of the vault is missing, the vault runs"
 mv "$VAULT/unseal.key" /run/key.moved
 run_install
-check "stops, names the key" failed_with "unseal.key is missing"
+check "exit status 0: the installation waits for a backup" succeeded
 check "no new key created" test ! -e "$VAULT/unseal.key"
-
-echo "== the key of the vault is missing, after an uninstall that kept the data"
-run_uninstall --keep-data
+check "vault stopped" bash -c "! ss -Hltn | grep -q ':8200 '"
+check "Secrets API started, to take the backup" curl -s -o /dev/null http://127.0.0.1:16092/
+check "nginx rule in place" grep -qx "secrets active" "$STATE"
+check "says to upload the backup" printed "upload the backup file of this vault"
+install -m 0640 -o unas-bao -g unas-secrets /run/key.moved "$VAULT/unseal.key"
 run_install
-check "stops, names the key and the subvolume" failed_with "subvolume @secrets holds a vault and .*unseal.key is missing"
-check "no new key created" test ! -e "$VAULT/unseal.key"
-check "vault not started" bash -c "! ss -Hltn | grep -q ':8200 '"
-install -m 0600 -o unas-bao -g unas-bao /run/key.moved "$VAULT/unseal.key"
-run_install
-check "key put back: exit status 0" succeeded
+check "key put back by hand: exit status 0" succeeded
 check "secret found again" [ "$(as_api kv get -mount=kv -field=value demo)" = kept ]
+
+echo "== restore refused while the vault has its key"
+upload_backup /run/key.moved "$SECRETS/secretsd-token"
+run_restore
+check "stops, says the key is never replaced" failed_with "a restore never replaces it"
+check "key kept" cmp -s /run/key.moved "$VAULT/unseal.key"
+check "uploaded file removed" test ! -e "$SECRETS/restore/bundle.json"
+check "vault still open" "$BAO" status
+
+echo "== the persistent partition is lost, the pool keeps the vault"
+cp -p "$SECRETS/secretsd-token" /run/token.kept
+cp -p "$SECRETS/init.json" /run/init.kept
+run_uninstall --keep-data
+rm -rf -- "$SECRETS"
+run_install
+check "exit status 0: the installation waits for a backup" succeeded
+check "no key created" test ! -e "$VAULT/unseal.key"
+check "no token, no init.json created" bash -c "[ ! -e $SECRETS/secretsd-token ] && [ ! -e $SECRETS/init.json ]"
+check "vault not started" bash -c "! ss -Hltn | grep -q ':8200 '"
+check "Secrets API started, to take the backup" curl -s -o /dev/null http://127.0.0.1:16092/
+check "restore directory reserved to the Secrets API" owned "$SECRETS/restore" unas-secrets 700
+check "restore directory watched" grep -qx "start unas-secrets-restore.path" "$SHIM/calls"
+check "says to upload the backup" printed "upload the backup file of this vault"
+run_restore
+check "nothing uploaded: exit status 0, nothing done" bash -c "[ $STATUS -eq 0 ] && grep -q 'no backup to restore' /run/output && [ ! -e $VAULT/unseal.key ]"
+
+echo "== uploaded files that are not a backup"
+echo "not json" > "$SECRETS/restore/bundle.json"
+run_restore
+check "not JSON: stops, names the file" failed_with "not a valid backup"
+check "not JSON: no key, no token, file removed" bash -c "[ ! -e $VAULT/unseal.key ] && [ ! -e $SECRETS/secretsd-token ] && [ -z \"\$(ls -A $SECRETS/restore)\" ] && ! ls $VAULT/*.new $SECRETS/*.new 2> /dev/null | grep -q ."
+python3 -c 'import json; print(json.dumps({"format": "unas-secrets-backup/1", "unseal_key": "c2hvcnQ=", "api_token": "s.TokenLongEnoughToBeAToken01"}))' > "$SECRETS/restore/bundle.json"
+run_restore
+check "key too short: stops" failed_with "not a valid backup"
+check "key too short: no key written" test ! -e "$VAULT/unseal.key"
+ln -s /run/bundle.json "$SECRETS/restore/bundle.json"
+run_restore
+check "a link: stops, not followed" failed_with "not a valid backup"
+check "a link: no key written, link removed" bash -c "[ ! -e $VAULT/unseal.key ] && [ ! -L $SECRETS/restore/bundle.json ]"
+
+echo "== the backup of another vault"
+openssl rand -out /run/key.other 32
+upload_backup /run/key.other /run/token.kept
+sed -i 's/^OPEN_TIMEOUT=.*/OPEN_TIMEOUT=8/' "$BASE/secrets-restore.sh"
+run_restore
+check "stops, says the key does not open this vault" failed_with "does not open the vault of this pool"
+check "key of the backup removed" test ! -e "$VAULT/unseal.key"
+check "token of the backup removed" test ! -e "$SECRETS/secretsd-token"
+check "vault stopped" bash -c "! ss -Hltn | grep -q ':8200 '"
+check "uploaded file removed" test ! -e "$SECRETS/restore/bundle.json"
+check "key of the backup not printed" bash -c "! grep -qF \"\$(base64 -w0 /run/key.other)\" /run/output"
+
+echo "== the backup of this vault"
+upload_backup /run/key.moved /run/token.kept
+run_restore
+check "exit status 0" succeeded
+check "key in place, for the vault and the backup" bash -c "cmp -s /run/key.moved $VAULT/unseal.key && [ \"\$(stat -c '%U %G %a' $VAULT/unseal.key)\" = 'unas-bao unas-secrets 640' ]"
+check "token in place, reserved to the Secrets API" bash -c "cmp -s /run/token.kept $SECRETS/secretsd-token && [ \"\$(stat -c '%U %a' $SECRETS/secretsd-token)\" = 'unas-secrets 600' ]"
+check "uploaded file removed, nothing left aside" bash -c "[ -z \"\$(ls -A $SECRETS/restore)\" ] && ! ls $SECRETS/*.former $SECRETS/*.new $VAULT/*.new 2> /dev/null | grep -q ."
+check "vault open" "$BAO" status
+check "secret found again with the token of the backup" [ "$(as_api kv get -mount=kv -field=value demo)" = kept ]
+check "Secrets API started again" bash -c "tail -n 1 $SHIM/calls | grep -qx 'restart unas-secretsd.service'"
+check "key and token not printed" bash -c "! grep -qF \"\$(base64 -w0 /run/key.moved)\" /run/output && ! grep -qF \"\$(cat /run/token.kept)\" /run/output"
+run_install
+check "install again after the restore: exit status 0" succeeded
+check "secret still there" [ "$(as_api kv get -mount=kv -field=value demo)" = kept ]
+install -m 0600 /run/init.kept "$SECRETS/init.json"
 
 echo "== uninstall, the data are in use"
 touch "$SHIM/mount-busy"
