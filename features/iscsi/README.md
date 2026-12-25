@@ -2,7 +2,7 @@
 
 LUNs and Host Groups on a UNAS Pro, managed from the iSCSI screens of UniFi Drive, with CHAP and snapshots. It is installed with the kit: see [docs/installation.md](../../docs/installation.md).
 
-![The iSCSI screen of UniFi Drive, listing two LUNs served by LIO](../../docs/images/drive-iscsi-luns.png)
+![The iSCSI screen of UniFi Drive, listing five LUNs served by LIO](../../docs/images/drive-iscsi-luns.png)
 
 ## What it does
 
@@ -25,6 +25,8 @@ Record Size and Compression are ZFS settings: they are ignored.
 
 **CHAP.** Open a Host Group. Open its field "CHAP Authentication", choose "Required", give a user name (1 to 63 characters) and a secret (12 to 32), then save. Every host of the group uses the same credentials. Hosts that are connected stay connected and present them at their next login.
 
+![The editor of a Host Group in Drive, with the field "CHAP Authentication" open](../../docs/images/drive-iscsi-chap.png)
+
 **Identifier.** The panel of a LUN starts with its "ID" and a copy button. A Kubernetes volume names its LUN by this identifier.
 
 **Snapshots.** Open a LUN. Its panel has two more cards, "Snapshots" and "Snapshot List":
@@ -34,7 +36,13 @@ Record Size and Compression are ZFS settings: they are ignored.
 - "Schedule" takes one every hour, day or week, on the clock of the NAS, and keeps the last 1 to 100. A snapshot taken by hand is never deleted by a schedule.
 - "Space Used" is what deleting the snapshots of the LUN would free.
 
-**Dashboard.** The dashboard of Drive shows the hosts connected out of those expected, the iSCSI read and write throughput of the last 10 minutes, and the space of the LUNs and of their snapshots.
+![The panel of a LUN in Drive, with the cards "Snapshots" and "Snapshot List" under "Remove LUN"](../../docs/images/drive-iscsi-lun-snapshots.png)
+
+**Dashboard.** The dashboard of Drive shows the hosts connected out of those expected, the iSCSI read and write throughput of the last hour, day or week (`1H`, `1D`, `1W`, as the card "Disk Throughput" of Drive; one point is the mean over 30 seconds, 10 minutes or 1 hour), and the space of the LUNs and of their snapshots.
+
+![The dashboard of Drive: the line "iSCSI Hosts", the card "iSCSI Throughput" with its ranges, the lines "S3" and "iSCSI" of "File Services"](../../docs/images/drive-dashboard-iscsi.png)
+
+![The card "LUNs & Snapshots" of the dashboard, under "Drives & Snapshots"](../../docs/images/drive-dashboard-luns-snapshots.png)
 
 **Something missing after the installation?** `cat /run/unas-iscsi-nginx.state` on the NAS must say `extension active` (see [After an update of Drive](../../docs/installation.md#after-an-update-of-drive)). In the browser, `console.table(unasProKit.files)` gives the state of each addition (see [Drive interface override](../../docs/drive-ui.md)).
 
@@ -62,7 +70,7 @@ Limits:
 - One schedule per LUN. A scheduled snapshot that fails is tried again at the next instant of the schedule only.
 - After an update of Drive, the iSCSI menu or what the kit adds to its screens may disappear when the new version is not supported. The targets keep serving.
 - The additions need the addition module of nginx and the manifest of Drive, which names its main script. Without one of them they are absent and the iSCSI screens stay.
-- The dashboard figures are kept in memory: the throughput starts again from nothing when the service restarts.
+- The throughput is kept for one week, in `/persistent/unas-iscsi/ui/throughput.json`, written every 10 minutes and when the service stops. A restart loses the points in progress, an hour of the week view at most, and the chart draws one line across the time the service was stopped. A history file the service cannot read is logged and the throughput starts again from nothing.
 - Known issue: Drive cuts long Host Group names in the LUN panel.
 
 ## Reference
@@ -78,7 +86,7 @@ API, under `/proxy/drive/api/v2/iscsi/`. Every call needs the UniFi OS session; 
 | `ext/luns/{id}/snapshots/{snapshot}/restore` | `POST` | `{"name", "hostGroupIds"}` |
 | `ext/luns/{id}/snapshot-schedule` | `GET`, `PATCH` | `{"enabled", "frequency", "weekday", "hour", "minute", "keep"}` |
 | `ext/luns/{id}/snapshot-usage` | `GET` | |
-| `ext/metrics` | `GET` | |
+| `ext/metrics?range=1h\|1d\|1w` | `GET` | `range` chooses the throughput and defaults to `1h` |
 
 Tests, in disposable containers, from the root of the repository:
 

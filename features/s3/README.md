@@ -60,6 +60,10 @@ aws --endpoint-url https://192.168.1.106:9000 s3 ls s3://backups
 | `/drive/s3` | the buckets, with their number of objects and their size; "Create Bucket" |
 | `/drive/s3/<bucket>/` | the folders and objects of a bucket, in a table like the file page of Drive; upload, new folder, download, deletion of one or several, copy of an object key; in the side panel, the endpoint, the bucket name and the access key to copy |
 
+![The page of a bucket: its objects in a table and, in the side panel, the bucket and its connection details](../../docs/images/drive-s3-bucket-files.png)
+
+![The menu of an object, with "Download", "Copy Key" and "Delete", and the side panel of the checked object](../../docs/images/drive-s3-object-menu.png)
+
 "Connection Details" gives the state of the server, the endpoints, the key IDs and the certificate to download.
 
 ### Maintain
