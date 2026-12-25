@@ -325,6 +325,15 @@ run_uninstall --keep-luns
 check "stops, names s3-uninstall.sh" failed_with "s3-uninstall.sh"
 check "nothing changed" nothing_changed
 
+echo "== the secrets vault is still installed"
+for unit in unas-bao.service unas-secretsd.service; do
+    new_case
+    touch "$UNITDIR/$unit"
+    run_uninstall --keep-luns
+    check "$unit: stops, names secrets-uninstall.sh" failed_with "secrets-uninstall.sh"
+    check "$unit: nothing changed" nothing_changed
+done
+
 echo "== an iSCSI host is connected"
 new_case
 printf 'InitiatorName: iqn.2026-12.lan.host:a\nSession State: TARG_SESS_STATE_LOGGED_IN\n' \
