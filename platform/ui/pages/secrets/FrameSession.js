@@ -6,6 +6,8 @@
 // The page saves by sending a save ticket to the frame (postMessage to the frame alone); the frame saves
 // itself and tells the page "saved" or "refused"; it tells "filled" on each change, so the page knows
 // when a value is there. A view frame is dropped VIEW_MS after it was shown; the page never keeps a value.
+// The restore of a backup goes the same way: the frame holds a file field, and the page hands it a restore
+// ticket; the page never reads the file.
 // Reads: POST tickets, through pages/secrets/SecretsApi.js. Writes nothing but the save message.
 // Used by: pages/secrets/BrowserState.js.
 kit.define("pages/secrets/FrameSession", function (drive) {
@@ -39,9 +41,9 @@ kit.define("pages/secrets/FrameSession", function (drive) {
       Boolean(event.data) && event.data.source === SOURCE;
   }
 
-  // Returns the body of a ticket request: a compose names nothing, the other actions name the secret.
+  // Returns the body of a ticket request: a compose and a restore name nothing, the other actions name the secret.
   function bodyOf(mode, name, mustBeNew) {
-    if (mode === "compose") return { action: mode };
+    if (mode === "compose" || mode === "restore") return { action: mode };
     if (mode === "save") return { action: mode, name: name, mustBeNew: mustBeNew };
     return { action: mode, name: name };
   }
@@ -51,6 +53,8 @@ kit.define("pages/secrets/FrameSession", function (drive) {
     var frame = React.useState(null);
     var node = React.useRef(null);
     var turn = React.useRef(0);
+    // The mode of the frame shown, for the listener of the window, which keeps the first drawing of this hook.
+    var shown = React.useRef("");
     var latest = React.useRef(handlers);
     latest.current = handlers;
 
@@ -66,17 +70,28 @@ kit.define("pages/secrets/FrameSession", function (drive) {
       var asked = turn.current;
       return api.send("POST", "tickets", bodyOf(mode, name)).then(function (answer) {
         if (asked !== turn.current) return;
+        shown.current = mode;
         frame[1]({ id: asked, mode: mode, name: name, src: srcOf(answer.ticket), height: mode === "view" ? HEIGHT.view : HEIGHT.field, filled: false });
       });
     }
 
-    // Asks for a save ticket for this name and hands it to the frame, which saves the value it holds.
-    function save(name, mustBeNew) {
+    // Asks for the ticket of this body and hands it to the frame, which sends what its field holds.
+    function submit(body) {
       var target = node.current && node.current.contentWindow;
       if (!target) return Promise.reject(new Error("the value field is not shown"));
-      return api.send("POST", "tickets", bodyOf("save", name, mustBeNew)).then(function (answer) {
+      return api.send("POST", "tickets", body).then(function (answer) {
         target.postMessage({ source: PAGE_SOURCE, event: "save", ticket: answer.ticket }, "*");
       });
+    }
+
+    // Has the frame save the value it holds under this name.
+    function save(name, mustBeNew) {
+      return submit(bodyOf("save", name, mustBeNew));
+    }
+
+    // Has the frame send the backup file it holds.
+    function restore() {
+      return submit(bodyOf("restore"));
     }
 
     // Acts on what the frame says: its height, whether it holds a value, or the end of a save.
@@ -87,8 +102,9 @@ kit.define("pages/secrets/FrameSession", function (drive) {
       } else if (data.event === "filled") {
         frame[1](function (now) { return now ? Object.assign({}, now, { filled: data.filled === true }) : now; });
       } else if (data.event === "saved") {
+        var mode = shown.current;
         close();
-        latest.current.onSaved();
+        latest.current.onSaved(mode);
       } else if (data.event === "refused") {
         latest.current.onRefused();
       }
@@ -110,6 +126,6 @@ kit.define("pages/secrets/FrameSession", function (drive) {
       return function () { clearTimeout(timer); };
     }, [viewing]);
 
-    return { frame: frame[0], frameRef: node, show: show, save: save, close: close };
+    return { frame: frame[0], frameRef: node, show: show, save: save, restore: restore, close: close };
   };
 });

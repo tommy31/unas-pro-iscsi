@@ -5,7 +5,7 @@
 // tickets and delete. A path travels in the body, never in the address of the call.
 // Failures: a refusal fails with the message the API gives the person who asked, nothing more.
 // Used by: pages/secrets/SecretsPage.js, pages/secrets/SecretsList.js, pages/secrets/SecretDetails.js,
-// pages/secrets/FrameSession.js, pages/secrets/Removal.js.
+// pages/secrets/FrameSession.js, pages/secrets/Removal.js, pages/secrets/BrowserState.js.
 kit.define("pages/secrets/SecretsApi", function (drive) {
   var paths = drive.use("pages/secrets/Paths");
   // UniFi OS gives the CSRF token of the session in a header of each answer, and asks for it on each change.

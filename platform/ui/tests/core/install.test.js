@@ -42,6 +42,7 @@ test("the state has one line for each file of pages/ and drive/, in the order of
     "pages/secrets/SecretsPage page true",
     "pages/secrets/ValueFrame piece true",
     "pages/secrets/VaultPanel piece true",
+    "pages/secrets/VaultRestore piece true",
     "pages/secrets/VaultStates piece true",
     "drive/dashboard/AllDrivesAndSnapshots piece true",
     "drive/dashboard/Dashboard override true",
@@ -79,7 +80,7 @@ test("a Drive that never runs leaves React as it is", () => {
   const { state, errors } = load({ chunks: null });
   assert.deepEqual({ installed: state.installed, waiting: state.waiting, error: state.error }, { installed: false, waiting: true, error: "" });
   assert.equal(React.createElement, ORIGINAL.createElement);
-  assert.deepEqual(Object.values(state.files).map((file) => file.on), new Array(46).fill(false));
+  assert.deepEqual(Object.values(state.files).map((file) => file.on), new Array(47).fill(false));
   assert.deepEqual(errors, []);
 });
 
