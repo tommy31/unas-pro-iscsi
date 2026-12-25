@@ -18,7 +18,7 @@ Each volume has a target of its own, `iqn.2026-12.lan.unas:pvc-…`, with one LU
 
 ## Requirements
 
-- On the NAS: `unas-iscsid` with its volume API (`/unas-iscsi/csi/v1`), its token and the matching nginx rule. See "Volume API for Kubernetes" in the README at the root of the repository.
+- On the NAS: `unas-iscsid` with its volume API (`/unas-iscsi/csi/v1`), its token and the matching nginx rule. See [Volume API for Kubernetes](../README.md#volume-api-for-kubernetes-optional-off-by-default).
 - On each node: `iscsid` and `iscsiadm`. The defaults are those of Talos with the `iscsi-tools` extension.
 - A namespace that accepts privileged pods. The chart does not create the namespace:
 
