@@ -1,6 +1,6 @@
-// Piece of the S3 page: the dialog that asks one name, for a new bucket and for a new folder.
+// Piece of the S3 page: the dialog that asks one name, for a new folder.
 // Drawn with: the dialog, the text field and the alert of Drive.
-// Used by: pages/s3/BucketList.js ("Create Bucket"), pages/s3/BucketBrowser.js ("New Folder").
+// Used by: pages/s3/BucketBrowser.js ("New Folder").
 kit.define("pages/s3/NameDialog", function (drive) {
   var React = drive.React;
   var create = drive.create;
