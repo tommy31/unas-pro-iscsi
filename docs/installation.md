@@ -79,10 +79,10 @@ ssh "$NAS" 'bash /persistent/unas-iscsi/create-lun-storage.sh'
 ssh "$NAS" 'bash /persistent/unas-iscsi/install.sh'
 ```
 
-**10. Check.** Expected: six times `active`, then `/volume/<pool identifier>` and `/mnt/iscsi`. If the `/volume/` line is missing, see [Recovery](#recovery).
+**10. Check.** Expected: six times `active`, then `/volume/<pool identifier>` and `/mnt/iscsi`, then the nginx rules by group: `screens active`, `extension active` with the main script of Drive, `kubernetes off`. If the `/volume/` line is missing, see [Recovery](#recovery).
 
 ```bash
-ssh "$NAS" 'systemctl is-active usd unifi-drive unas-iscsi-modules rtslib-fb-targetctl unas-iscsid unas-iscsi-nginx; findmnt -rn -t btrfs -o TARGET'
+ssh "$NAS" 'systemctl is-active usd unifi-drive unas-iscsi-modules rtslib-fb-targetctl unas-iscsid unas-iscsi-nginx; findmnt -rn -t btrfs -o TARGET; cat /run/unas-iscsi-nginx.state'
 ```
 
 Reload Drive in the browser: an iSCSI entry appears in its menu. Then reboot the NAS once and run the check again. After a boot, the iSCSI menu can take about a minute and a half to come back.
@@ -91,7 +91,19 @@ Reload Drive in the browser: an iSCSI entry appears in its menu. Then reboot the
 
 ### After an update of Drive
 
-The kit depends on one answer of Drive, on the calls of its iSCSI screens and on the name of its main script. When an update changes one of them, the iSCSI menu or the panels disappear, or the screens show errors. The targets keep serving.
+The kit depends on one answer of Drive, on the calls of its iSCSI screens and on its manifest, which names its main script. A new name for that script needs nothing: the nginx rules are applied again when the manifest changes. When an update changes something else, the iSCSI menu or the panels disappear, or the screens show errors. The targets keep serving.
+
+`/run/unas-iscsi-nginx.state` holds one line per group of rules (`screens`, `extension`, `kubernetes`):
+
+| State | Meaning |
+|---|---|
+| `active` | in place |
+| `off` | not asked for: the volume API is not enabled |
+| `refused` | `nginx -t` refused it. It was withdrawn alone and kept in `/persistent/unas-iscsi/rejected/` |
+| `failed` | something it needs is missing; the line says what |
+| `skipped` | it needs a group that is not in place |
+
+With a group `refused` or `failed`, `unas-iscsi-nginx.service` is failed: `journalctl -u unas-iscsi-nginx` gives the answer of nginx. `systemctl restart unas-iscsi-nginx` applies the rules again.
 
 ### After a firmware update
 
@@ -105,7 +117,7 @@ Experimental. A firmware update is expected to reset `/etc` and the installed pa
 If the Drive volume is not mounted after a reboot, keep the iSCSI stack from starting and reboot. The LUN images and the saved targets stay on disk.
 
 ```bash
-ssh "$NAS" 'systemctl disable rtslib-fb-targetctl.service unas-iscsid.service unas-iscsi-nginx.service && reboot'
+ssh "$NAS" 'systemctl disable rtslib-fb-targetctl.service unas-iscsid.service unas-iscsi-nginx.service unas-iscsi-drive-watch.path && reboot'
 ```
 
 ### Uninstall
