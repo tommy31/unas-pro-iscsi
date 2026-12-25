@@ -21,6 +21,8 @@ Status: experimental. Supported hardware and versions: [Compatibility](docs/inst
 
 ![The page of a bucket in Drive: its objects in a table and its connection details](docs/images/drive-s3-bucket-files.png)
 
+![The Secrets page in Drive, at /drive/secrets: the list of the secrets and the side panel of one of them](docs/images/drive-secrets.png)
+
 ## How it hooks into UniFi OS
 
 UniFi OS and Drive stay as Ubiquiti ships them. The kit adds its own files beside theirs, in four places.

@@ -4,6 +4,8 @@ A key/value secrets vault on a UNAS Pro, with a page for it in Drive. Optional. 
 
 Status: prototype.
 
+![The Secrets page in Drive, at /drive/secrets: the list of the secrets, the group "Vault" with "Download Backup", and the side panel of a secret](../../docs/images/drive-secrets.png)
+
 ## What it does
 
 - Runs [OpenBao](https://openbao.org) 2.7.4 on the NAS, as a user of its own. The binary is downloaded from the release page of OpenBao and checked against a SHA-256 written in the install script.
