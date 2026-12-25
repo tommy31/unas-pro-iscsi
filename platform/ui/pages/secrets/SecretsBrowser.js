@@ -5,7 +5,8 @@
 // notices and the table of the secrets (pages/secrets/SecretTable.js). A row opens the side panel of Drive,
 // which slides in from the right as the panel of a LUN does: the secret (pages/secrets/SecretDetails.js),
 // or the editor that creates or edits one (pages/secrets/SecretEditor.js). When the vault does not run,
-// the same column stays, with one sentence in the place of the table.
+// the same column stays, with one sentence in the place of the table; when it is locked, the sentence comes
+// with the field that takes its backup file (pages/secrets/VaultRestore.js).
 // Reads and writes through pages/secrets/BrowserState.js.
 // Used by: pages/secrets/SecretsPage.js.
 kit.define("pages/secrets/SecretsBrowser", function (drive) {
@@ -19,6 +20,7 @@ kit.define("pages/secrets/SecretsBrowser", function (drive) {
   var SecretDetails = drive.use("pages/secrets/SecretDetails");
   var SecretEditor = drive.use("pages/secrets/SecretEditor");
   var VaultPanel = drive.use("pages/secrets/VaultPanel");
+  var VaultRestore = drive.use("pages/secrets/VaultRestore");
   var TITLES = { create: "Create Secret", edit: "Edit Secret" };
 
   // Writes the title of the side panel: the editor shown, or the secret open.
@@ -33,7 +35,7 @@ kit.define("pages/secrets/SecretsBrowser", function (drive) {
         create(parts.Search, { "aria-label": "Search secrets", placeholder: "Search", value: m.search, onChange: m.setSearch })),
       create(parts.Button, { key: "create", variant: "secondary", Icon: parts.icons.add, disabled: !m.running, onClick: m.actions.openCreate }, "Create Secret"),
       create(layout.Groups, { key: "groups" },
-        create(VaultPanel, { state: m.status.state, version: m.status.version, onRefresh: m.actions.refresh })),
+        create(VaultPanel, { state: m.status.state, version: m.status.version, onRefresh: m.actions.refresh, onBackup: m.running ? m.actions.backup : null })),
       create(layout.Padded, { key: "clear" },
         create(parts.Link, { isDisabled: !m.search, fontSize: "medium", onClick: m.actions.clearSearch }, "Clear Filters")),
       create(layout.Origin, { key: "origin" }, create(parts.Text, { variant: "body-secondary" }, "Added by unas-pro-kit, not by Ubiquiti.")),
@@ -43,6 +45,7 @@ kit.define("pages/secrets/SecretsBrowser", function (drive) {
   // Draws what the content shows: the sentence of the vault, the table, or why there is no row to show.
   function content(m) {
     var known = states.STATES[m.status.state];
+    if (m.locked) return create(VaultRestore, { text: known.text, restore: m.restore, frameRef: m.frameRef, onRestore: m.actions.restore });
     if (!m.running) return create(layout.Notice, { title: "Vault " + known.name }, create(parts.Text, { variant: "body-primary" }, known.text));
     if (m.listed.failed) return create(parts.Alert, { type: "danger", text: "The secrets are not listed: " + m.listed.failed });
     if (!m.listed.value) return create(parts.Loading, null);

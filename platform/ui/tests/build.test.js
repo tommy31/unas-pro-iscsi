@@ -20,7 +20,7 @@ test("the script holds the engine, then what the kit draws, then the screens of 
     "pages/s3/NameDialog.js", "pages/s3/ObjectTable.js", "pages/s3/Paths.js", "pages/s3/S3Page.js", "pages/s3/ServerState.js", "pages/s3/UploadButton.js", "pages/s3/Usage.js",
     "pages/secrets/BrowserState.js", "pages/secrets/FrameSession.js", "pages/secrets/Paths.js", "pages/secrets/Removal.js", "pages/secrets/SecretDetails.js",
     "pages/secrets/SecretEditor.js", "pages/secrets/SecretIcon.js", "pages/secrets/SecretTable.js", "pages/secrets/SecretsApi.js", "pages/secrets/SecretsBrowser.js", "pages/secrets/SecretsList.js",
-    "pages/secrets/SecretsPage.js", "pages/secrets/ValueFrame.js", "pages/secrets/VaultPanel.js", "pages/secrets/VaultStates.js",
+    "pages/secrets/SecretsPage.js", "pages/secrets/ValueFrame.js", "pages/secrets/VaultPanel.js", "pages/secrets/VaultRestore.js", "pages/secrets/VaultStates.js",
     "drive/dashboard/AllDrivesAndSnapshots.js", "drive/dashboard/Dashboard.js", "drive/dashboard/FileServices.js", "drive/dashboard/IscsiMetrics.js", "drive/dashboard/MainGraph.js",
     "drive/dashboard/StorageInfo.js", "drive/dashboard/styles.js", "drive/iscsi/Controls.js", "drive/iscsi/EditLunPanel.js",
     "drive/iscsi/HostGroupEditor.js", "drive/iscsi/RemoveLunDialog.js", "drive/layout/RootLayout.js", "drive/layout/SideNav.js",

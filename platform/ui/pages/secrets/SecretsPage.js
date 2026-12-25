@@ -4,7 +4,8 @@
 // shows no iSCSI; placed by drive/layout/SideNav.js, as the entry of the S3 page.
 // Shown by: drive/layout/RootLayout.js, in the place of the page of Drive.
 // Draws: the column and the table of the iSCSI screen (pages/secrets/SecretsBrowser.js) while the vault runs; when it
-// does not, the same column with "Create Secret" switched off, and one sentence (pages/secrets/VaultStates.js).
+// does not, the same column with "Create Secret" switched off, and one sentence (pages/secrets/VaultStates.js);
+// when its key is missing, that sentence and the field that takes the backup file (pages/secrets/VaultRestore.js).
 // Reads: GET status, the state and the version of the vault, from the API of the vault (pages/secrets/SecretsApi.js).
 kit.page("pages/secrets/SecretsPage", function (drive) {
   var React = drive.React;
