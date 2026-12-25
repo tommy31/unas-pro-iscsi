@@ -58,7 +58,7 @@ aws --endpoint-url https://192.168.1.106:9000 s3 ls s3://backups
 | Address | Shows |
 |---|---|
 | `/drive/s3` | the buckets, with their number of objects and their size; "Create Bucket" |
-| `/drive/s3/<bucket>/` | the folders and objects of a bucket; upload, new folder, download, delete; the endpoint, the bucket name and the access key to copy |
+| `/drive/s3/<bucket>/` | the folders and objects of a bucket, as a tree; upload, new folder, download, deletion of one or several, copy of an object key; the endpoint, the bucket name and the access key to copy |
 
 "Connection Details" gives the state of the server, the endpoints, the key IDs and the certificate to download.
 
