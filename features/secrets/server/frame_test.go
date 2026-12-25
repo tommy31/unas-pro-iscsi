@@ -74,6 +74,12 @@ func TestFrameViewShowsValue(t *testing.T) {
 	if strings.Count(body, `data-action="copy"`) != 1 {
 		t.Fatal("expected one value row")
 	}
+	if !strings.Contains(body, `class="line"`) || !strings.Contains(body, `<span class="label">Value</span>`) {
+		t.Fatal("the view is not drawn as one line named Value")
+	}
+	if strings.Contains(body, `class="name"`) || strings.Contains(body, ">demo<") {
+		t.Fatal("the view repeats the name of the secret, which the panel already shows")
+	}
 }
 
 // TestFrameRefusesOtherShapes refuses a secret not written from this page, naming its keys and no value.
@@ -148,6 +154,9 @@ func TestFrameEditForm(t *testing.T) {
 	}
 	if ticketInput.MatchString(body) || strings.Contains(body, "<button") || strings.Contains(body, "<title") {
 		t.Fatal("the value field holds a ticket, a button or a title")
+	}
+	if !strings.Contains(body, `<label class="label" for="value">Value*</label>`) {
+		t.Fatal("the field is not labelled Value*, as the field Name* of the panel is")
 	}
 	if !strings.Contains(body, `class="field"`) {
 		t.Fatal("the field page has no field class")

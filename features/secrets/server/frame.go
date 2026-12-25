@@ -26,10 +26,9 @@ type frameBase struct {
 	Class string
 }
 
-// viewPage is the view frame: the value of a secret, hidden until Reveal.
+// viewPage is the view frame: the line of the value of a secret, hidden until Reveal.
 type viewPage struct {
 	frameBase
-	Name  string
 	Value string
 }
 
@@ -93,8 +92,9 @@ func (a api) viewFrame(w http.ResponseWriter, req *http.Request, t ticket, theme
 		frameFailure(w, err)
 		return
 	}
+	base.Class = "line"
 	log.Printf("INFO viewed name=%q user=%.64q", t.name, t.user)
-	writeFrame(w, http.StatusOK, "view", viewPage{frameBase: base, Name: t.name, Value: value})
+	writeFrame(w, http.StatusOK, "view", viewPage{frameBase: base, Value: value})
 }
 
 // editFrame answers the value field of an existing secret, holding its current value.
