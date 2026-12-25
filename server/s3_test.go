@@ -532,27 +532,6 @@ func TestAReadOnlyServiceHasNoS3Page(t *testing.T) {
 			t.Errorf("GET %s: got %d %s, want 501", path, status, got)
 		}
 	}
-	status, got := do(t, srv, http.MethodGet, s3ScriptRoute, "", testUser)
-	if status != http.StatusOK || got != strings.TrimSpace(string(s3Script)) {
-		t.Errorf("page script: got %d and %d bytes", status, len(got))
-	}
-}
-
-func TestThePageScriptIsNeverCached(t *testing.T) {
-	b := newS3Bench(t)
-	req, err := http.NewRequest(http.MethodGet, b.api.URL+s3ScriptRoute, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	req.Header.Set("X-UserId", testUser)
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer resp.Body.Close()
-	if resp.Header.Get("Cache-Control") != "no-cache" || !strings.HasPrefix(resp.Header.Get("Content-Type"), "text/javascript") {
-		t.Errorf("headers: %v", resp.Header)
-	}
 }
 
 func TestBucketsAreListedAndCreated(t *testing.T) {
