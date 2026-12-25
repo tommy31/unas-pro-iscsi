@@ -62,10 +62,10 @@ cp platform/nas/settings.env.example platform/nas/settings.env
 ./deploy.sh "$NAS"
 ```
 
-**7. NAS: install the LIO command-line package.**
+**7. NAS: load the kernel modules, then install the LIO command-line package.** The package starts its service at once, and that start fails, with a `dpkg` error, while the modules are not loaded.
 
 ```bash
-ssh "$NAS" 'apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends targetcli-fb'
+ssh "$NAS" 'bash /persistent/unas-kit/load-modules.sh && apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends targetcli-fb'
 ```
 
 **8. NAS: create the LUN storage, once.** It creates the subvolume `@iscsi` and does not touch the one Drive uses.
