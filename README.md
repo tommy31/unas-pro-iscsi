@@ -2,7 +2,7 @@
 
 What a Ubiquiti UNAS Pro lacks, added next to UniFi Drive without modifying any Ubiquiti file: iSCSI, an S3 server, and volumes for Kubernetes.
 
-Tested on a single device, with the versions listed under [Compatibility](docs/installation.md#compatibility).
+Status: experimental. The supported hardware and versions are listed under [Compatibility](docs/installation.md#compatibility).
 
 ## Warning
 
@@ -18,7 +18,7 @@ This project is not supported by Ubiquiti. It loads out-of-tree kernel modules o
 
 ![The iSCSI screen of UniFi Drive, listing two LUNs served by LIO](docs/images/drive-iscsi-luns.png)
 
-*The iSCSI screen of Drive 4.7.13 on the test NAS: two LUNs, served by LIO.*
+*The iSCSI screen of UniFi Drive: two LUNs, served by LIO.*
 
 ![The S3 page in Drive, at /drive/s3: the list of the buckets](docs/images/drive-s3-buckets.png)
 
@@ -43,7 +43,7 @@ More in [platform/README.md](platform/README.md).
 | `features/kubernetes/` | nginx rule of the volume API, CSI driver, Helm chart, example of a static volume |
 | `server/` | `unas-iscsid`, in Go: one program for all the features, with the scripts it serves to Drive in `server/ext/` |
 | `deploy.sh` | copies the files of `platform/nas` and of each `features/*/nas` to the NAS |
-| `docs/` | installation guide, journal of the first installation, screenshots in `docs/images/` |
+| `docs/` | installation guide, screenshots in `docs/images/` |
 | `tools/` | helpers to inspect Go binaries |
 
 In `platform/` and in each feature, `nas/` holds what is copied to the NAS and `tests/` holds the tests.
@@ -74,4 +74,3 @@ All tests run in disposable containers, from the root of the repository. Each co
 - [features/iscsi/README.md](features/iscsi/README.md): iSCSI, CHAP, snapshots, and their [known limits](features/iscsi/README.md#known-limits).
 - [features/s3/README.md](features/s3/README.md): the S3 server and the S3 page, and their [limits](features/s3/README.md#limits-of-the-s3-server).
 - [features/kubernetes/README.md](features/kubernetes/README.md): the volume API; [features/kubernetes/chart/README.md](features/kubernetes/chart/README.md): installation and parameters of the CSI driver.
-- [docs/plan-iscsi-targetcli.md](docs/plan-iscsi-targetcli.md): plan and journal of the first installation, phase by phase.

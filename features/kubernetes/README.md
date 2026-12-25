@@ -1,6 +1,6 @@
 # Kubernetes volumes
 
-Volumes for Kubernetes on the iSCSI of a UNAS Pro: an API of `unas-iscsid` that creates one LUN and one target per volume, a CSI driver that uses it, and the Helm chart of the driver. Optional, off by default. Paths are given from the root of the repository.
+Volumes for Kubernetes on the iSCSI of a UNAS Pro: an API of `unas-iscsid` that creates one LUN and one target per volume, a CSI driver that uses it, and the Helm chart of the driver. Optional, off by default. Status: alpha. Paths are given from the root of the repository.
 
 It needs the platform and [iSCSI](../iscsi/README.md) installed first: see [docs/installation.md](../../docs/installation.md).
 
@@ -28,7 +28,7 @@ A volume is an image file in the LUN directory, its LIO storage object, and a ta
 
 ### Enable the volume API by hand
 
-This is how it was enabled on the test NAS. Run as root on the NAS.
+Run as root on the NAS.
 
 **1. The token**
 
@@ -82,18 +82,14 @@ What this activation does not do:
 
 To close the API: remove the rule from `/data/unifi-core/config/http/` and reload nginx, then move the file of step 2 away and run `systemctl daemon-reload && systemctl restart unas-iscsid`.
 
-### What was tested with Kubernetes
-
-On the test NAS, with the driver of `features/kubernetes/driver/` installed by its chart on a Talos Kubernetes cluster (2026-12-24): a volume created from a PersistentVolumeClaim, attached and mounted on a node, then on another one, the allowed host following the node; a call without token refused. Not tested: the deletion of a volume by the driver, a restart of the NAS or of a node while a volume is attached.
-
 ## Files
 
 | Path, under `features/kubernetes/` | Role |
 |---|---|
-| `features/kubernetes/nas/nginx/shared-runnable-iscsi-csi.conf` | nginx rule that publishes the volume API; not applied by the installation |
+| `nas/nginx/shared-runnable-iscsi-csi.conf` | nginx rule that publishes the volume API; not applied by the installation |
 | `driver/` | `unas-csi-driver-iscsi`, the CSI driver, in Go |
 | `chart/` | Helm chart of the driver, with [its own README](chart/README.md) |
-| `examples/test-iscsi.yaml` | test of a static iSCSI volume from Kubernetes, without the driver |
+| `examples/test-iscsi.yaml` | example of a static iSCSI volume, without the driver: a pod writes to it and reads it back |
 
 The volume API is part of `unas-iscsid`, in `server/csi.go`.
 

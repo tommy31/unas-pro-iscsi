@@ -2,7 +2,7 @@
 
 Helm chart of the CSI driver `iscsi.csi.unas.lan`: Kubernetes volumes created and mounted on the iSCSI of a UNAS Pro served by `unas-iscsid`.
 
-Tested once, on a Talos cluster with a test NAS (2026-12-24): a volume created from a `PersistentVolumeClaim`, mounted on a node, then on another one. Not tested: the deletion of a volume, a restart of the NAS or of a node while a volume is attached.
+Status: alpha.
 
 ## Purpose
 
@@ -181,5 +181,5 @@ The port `node.livenessPort` is opened on the loopback of each node: it must be 
 - A volume carries no topology: a pod scheduled on a node that does not run the plugin stays in `ContainerCreating`. Keep the pods on the nodes of the plugin with the usual scheduling rules.
 - The portal is an IPv4 address. Changing the address of the NAS makes the existing volumes unreachable: the address is written in each `PersistentVolume`.
 - The token is read again at each call. The certificate `ca.crt` is read once, when the controller starts: after changing it, restart the `Deployment`.
-- The options given to the sidecars were checked with the pinned versions only (`--help` of each image). `csi-provisioner` receives `--snapshot-orphan-sweep-interval=0`, which an older version may refuse.
+- The options given to the sidecars are those of the pinned versions. `csi-provisioner` receives `--snapshot-orphan-sweep-interval=0`, which an older version may refuse.
 - A node that stops abruptly keeps its permission on the NAS until Kubernetes detaches the volume: the pod restarts on another node only after that detachment.

@@ -6,9 +6,7 @@ It needs the platform installed first: see [docs/installation.md](../../docs/ins
 
 ## S3 server (optional)
 
-Serves one UniFi Drive shared drive over S3 and HTTPS, for example as a backup target for a Kubernetes cluster. It uses the `rclone` binary Ubiquiti ships on the NAS (`/usr/sbin/rclone`, package `unifi-rclone`, version 1.74.4-DEV on the test NAS) through its `serve s3` command. Nothing is downloaded: the installation adds one systemd unit, one certificate and one file of key pairs. The iSCSI installation does not need it and ignores its settings. It is installed on its own, from the files `deploy.sh` copies.
-
-Status: the two scripts are tested in containers, and the unit runs in a container under the same systemd version as the NAS (257) with rclone 1.74.4 (see [Tests](#tests)). It was installed once, on the test NAS, on 2026-12-24: what was checked there and what was not is at the end of [Limits](#limits-of-the-s3-server).
+Serves one UniFi Drive shared drive over S3 and HTTPS, for example as a backup target for a Kubernetes cluster. It uses the `rclone` binary Ubiquiti ships on the NAS (`/usr/sbin/rclone`, package `unifi-rclone`, version 1.74.4) through its `serve s3` command. Nothing is downloaded: the installation adds one systemd unit, one certificate and one file of key pairs. The iSCSI installation does not need it and ignores its settings. It is installed on its own, from the files `deploy.sh` copies.
 
 ### How the S3 server works
 
@@ -60,7 +58,7 @@ aws --endpoint-url https://192.168.1.106:9000 s3 cp README.md s3://backups/READM
 aws --endpoint-url https://192.168.1.106:9000 s3 ls s3://backups
 ```
 
-The folder `backups` now exists in the shared drive, with `README.md` in it. The address must be one of `S3_HOSTS`. The region can be any value. The test of the server runs these commands with the AWS CLI 2.23.6.
+The folder `backups` now exists in the shared drive, with `README.md` in it. The address must be one of `S3_HOSTS`. The region can be any value.
 
 The two `CHECKSUM` variables are needed with the AWS CLI 2.23 or later: by default it adds a checksum trailer to every upload, which rclone refuses with `MissingContentLength`. Other recent AWS SDKs have the same two settings. The bucket goes in the path of the address, not in the host name (path-style addressing).
 
@@ -80,7 +78,7 @@ An id is 3 letters or digits or more, a secret 16 or more. Keep both kinds of qu
 
 ### After a firmware update, with the S3 server
 
-Not tested. `/etc` is expected to be reset and `/persistent` kept: run `s3-install.sh` again. It finds the certificate and the key pairs and keeps them. If the update changed rclone and it no longer serves S3 with the options of the unit, the script says so.
+Experimental. A firmware update is expected to reset `/etc` and to keep `/persistent`: run `s3-install.sh` again. It finds the certificate and the key pairs and keeps them. If the update changed rclone and it no longer serves S3 with the options of the unit, the script says so.
 
 ### Uninstall the S3 server
 
@@ -107,9 +105,9 @@ ssh "$NAS" 'systemctl disable --now unas-s3.service'
 
 ### Limits of the S3 server
 
-rclone marks `serve s3` as experimental. The figures below were measured in the test container with rclone 1.74.4, not on the NAS.
+rclone marks `serve s3` as experimental. The figures below are those of rclone 1.74.4.
 
-- **An object sent in several parts is held in memory.** rclone keeps every part in memory, then a second copy to assemble them: a 300 MiB object sent in 8 MiB parts took 663 MiB. The unit limits the server to 2 GiB, without swap. At the same ratio an object sent in parts cannot exceed roughly 900 MiB, less when several are sent at once. Past the limit the kernel stops the server, systemd restarts it five seconds later, the uploads in progress fail, and nothing partial is left in the bucket. An object sent in one request is written as it arrives (about 60 MiB of memory for 300 MiB). Keep the objects a client sends in parts well below this size. To change the limit, edit `MemoryMax` in `nas/units/unas-s3.service`, then run `deploy.sh` and `s3-install.sh` again.
+- **An object sent in several parts is held in memory.** rclone keeps every part in memory, then a second copy to assemble them: a 300 MiB object sent in 8 MiB parts takes about 660 MiB. The unit limits the server to 2 GiB, without swap. At the same ratio an object sent in parts cannot exceed roughly 900 MiB, less when several are sent at once. Past the limit the kernel stops the server, systemd restarts it five seconds later, the uploads in progress fail, and nothing partial is left in the bucket. An object sent in one request is written as it arrives (about 60 MiB of memory for 300 MiB). Keep the objects a client sends in parts well below this size. To change the limit, edit `MemoryMax` in `features/s3/nas/units/unas-s3.service`, then run `deploy.sh` and `s3-install.sh` again.
 - **No versioning, no object lock, no retention, no lifecycle rule.** A client that needs immutable backups cannot get them here. rclone implements the bucket and object operations listed in its documentation of `serve s3`, and answers `Unimplemented` to the rest.
 - **One level of access.** Every key pair reads, writes and deletes everything in the folder `buckets`. There is no bucket policy, no ACL, no read-only key.
 - **No ETag in the listings.** The unit turns it off (`--etag-hash=`): with the default of rclone, listing a folder reads every object of it entirely the first time (300 MiB read to list one 300 MiB object). An upload still returns the MD5 of what was received. A client that relies on the ETag of a listing or of `HeadObject` gets an empty one.
@@ -119,15 +117,8 @@ rclone marks `serve s3` as experimental. The figures below were measured in the 
 - The certificate is self-signed: each client must be given it.
 - The server listens on every network interface, like the iSCSI portal.
 
-Checked on the test NAS (UniFi OS 6.0.20, Drive 4.7.13, rclone 1.74.4-DEV): `s3-install.sh` on a shared drive that already held folders, the folder `buckets` created, the unit started under the systemd of the NAS with its certificate handed over by systemd (`LoadCredential`), HTTPS trusted with the certificate under both names of `S3_HOSTS`, a signed listing accepted, a wrong secret and an unsigned request refused, a bucket created from the S3 page.
-
-Not verified on a NAS:
-
-- the start of the unit at boot, after `usd` and Drive: the NAS was not restarted since;
-- an upload, a download and a removal by an S3 client;
-- how Drive reacts to files created and deleted in a shared drive by another program than itself or SMB: index, search, quotas, snapshots;
-- pool operations in Drive (eject, RAID change) while the server runs: it keeps the shared drive in use;
-- throughput.
+- Drive is not told about the files S3 clients create and delete in the shared drive: its index, its search, its quotas and its snapshots may not follow them.
+- Pool operations in Drive (eject, RAID change) while the server runs are not supported: the server keeps the shared drive in use.
 
 ## S3 page in Drive
 
@@ -182,7 +173,6 @@ Every call needs an allowed role, reading included: listing and downloading obje
 - A size is measured for at most 5 seconds and 50 000 objects; above that the page says "More than".
 - A folder exists only while it holds an object: "New Folder" creates nothing until an object is uploaded into it.
 - A download is always sent as a file to save, so that an object can never run as a page of the NAS.
-- The guard of the history events and the redirect were checked against a stand-in for Drive built from its 4.7.13 scripts, and the redirect on the NAS with `curl`. In a real Drive 4.7.13 session on the test NAS, the entry, the page, the creation of a bucket and its view were used from the entry of the rail. Not checked there: a link to `/drive/s3/...` opened before the UniFi OS login, the back and forward buttons, Safari.
 
 ## Files
 
