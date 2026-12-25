@@ -234,7 +234,7 @@ check "new script served with the override" serves /app-assets/drive/swai-10.0.0
 check "old script gone" answers 404 /app-assets/drive/swai-9.9.9.js
 
 echo "== nginx refuses the extension rule"
-echo "not_a_directive on;" >> "$BASE/nginx/shared-runnable-iscsi-ext.conf"
+echo "not_a_directive on;" >> "$BASE/nginx/shared-runnable-kit-override.conf"
 apply
 check "nginx-apply.sh: exit 1" [ $? -eq 1 ]
 check "state: extension refused" grep -q "^extension refused" "$STATE"
@@ -244,7 +244,7 @@ check "main script served as Drive ships it" eventually serves /app-assets/drive
 check "main script back to its long cache" sends /app-assets/drive/swai-10.0.0.js Cache-Control max-age=315360000
 check "iSCSI screens still shown" answers_with /proxy/drive/api/v1/systems/info '"supported":true'
 check "volume API still published" answers 401 /unas-iscsi/csi/v1/volumes/pvc-check
-check "refused rule and its override kept aside" test -e "$BASE/rejected/shared-runnable-iscsi-ext.conf" -a -e "$BASE/rejected/$OVERRIDE"
+check "refused rule and its override kept aside" test -e "$BASE/rejected/shared-runnable-kit-override.conf" -a -e "$BASE/rejected/$OVERRIDE"
 check "nginx accepts what is left" nginx -t
 
 echo "failures: $failures"

@@ -10,7 +10,7 @@ set -uo pipefail
 REPO=$(cd "$(dirname "$0")/../.." && pwd)
 NAS=$REPO/platform/nas
 SCREENS="shared-runnable-iscsi-flag.conf shared-runnable-iscsi-api.conf"
-EXTENSION_RULE=shared-runnable-iscsi-ext.conf
+EXTENSION_RULE=shared-runnable-kit-override.conf
 OVERRIDE=unas-kit-override.js
 EXTENSION="$EXTENSION_RULE $OVERRIDE"
 CHUNKS='WEBPACK_CHUNK_DRIVE_@ubnt/unifi-drive-ui@9.9.9'
@@ -55,7 +55,7 @@ kept_aside() {
 }
 
 # Tell whether no file of the kit is in the include directory of nginx.
-nothing_installed() { [ -z "$(find "$DEST" -name '*iscsi*' -o -name "$OVERRIDE")" ]; }
+nothing_installed() { [ -z "$(find "$DEST" -name '*iscsi*' -o -name '*kit-override*')" ]; }
 
 # Tell whether the state file holds exactly this line.
 state() { grep -qxF -- "$1" "$STATE" 2>/dev/null; }
@@ -65,10 +65,10 @@ state_starts() { grep -qF -- "$1" <(grep -- "^$1" "$STATE" 2>/dev/null); }
 
 # Tell whether the extension rule is written for this script of Drive, and for no other.
 rule_names() {
-    grep -qxF "location = /app-assets/drive/$1 {" "$DEST/shared-runnable-iscsi-ext.conf" \
-        && grep -qxF "    alias /usr/share/unifi-drive/ui/$1;" "$DEST/shared-runnable-iscsi-ext.conf" \
-        && [ "$(grep -c 'app-assets/drive/' "$DEST/shared-runnable-iscsi-ext.conf")" -eq 1 ] \
-        && ! grep -q '@DRIVE_SCRIPT@' "$DEST/shared-runnable-iscsi-ext.conf"
+    grep -qxF "location = /app-assets/drive/$1 {" "$DEST/$EXTENSION_RULE" \
+        && grep -qxF "    alias /usr/share/unifi-drive/ui/$1;" "$DEST/$EXTENSION_RULE" \
+        && [ "$(grep -c 'app-assets/drive/' "$DEST/$EXTENSION_RULE")" -eq 1 ] \
+        && ! grep -q '@DRIVE_SCRIPT@' "$DEST/$EXTENSION_RULE"
 }
 
 # Tell whether the fake nginx was asked to reload.
@@ -130,7 +130,7 @@ case \$1 in
     -t)
         [ ! -e "$ROOT/broken" ] || exit 1
         [ ! -e "$ROOT/rejects-screens" ] || [ ! -e "$DEST/shared-runnable-iscsi-flag.conf" ] || exit 1
-        [ ! -e "$ROOT/rejects-extension" ] || [ ! -e "$DEST/shared-runnable-iscsi-ext.conf" ] || exit 1
+        [ ! -e "$ROOT/rejects-extension" ] || [ ! -e "$DEST/$EXTENSION_RULE" ] || exit 1
         [ ! -e "$ROOT/rejects-kubernetes" ] || [ ! -e "$DEST/shared-runnable-iscsi-csi.conf" ] || exit 1
         [ ! -e "$ROOT/rejects-secrets" ] || [ ! -e "$DEST/shared-runnable-secrets-api.conf" ] || exit 1
         ;;

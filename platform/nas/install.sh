@@ -13,7 +13,7 @@ DROPIN_DIR=$UNITDIR/rtslib-fb-targetctl.service.d
 SAVECONFIG=/etc/rtslib-fb-target/saveconfig.json
 UNITS="unas-iscsi-modules.service mnt-iscsi.mount unas-iscsi-backup.path unas-iscsi-backup.service unas-iscsid.service unas-iscsi-nginx.service unas-iscsi-drive-watch.path unas-iscsi-drive-watch.service"
 # What nginx-apply.sh installs: the rules, and the interface override that the extension rule serves.
-NGINX_FILES="shared-runnable-iscsi-flag.conf shared-runnable-iscsi-api.conf shared-runnable-iscsi-ext.conf shared-runnable-iscsi-csi.conf"
+NGINX_FILES="shared-runnable-iscsi-flag.conf shared-runnable-iscsi-api.conf shared-runnable-kit-override.conf shared-runnable-iscsi-csi.conf"
 UI_FILES="unas-kit-override.js unas-kit-override.js.sha256"
 # Written by nginx-apply.sh: which rules nginx runs with.
 NGINX_STATE=/run/unas-iscsi-nginx.state
