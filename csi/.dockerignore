@@ -1,0 +1,4 @@
+# Only the sources of the binary enter the build context.
+*_test.go
+Dockerfile
+.dockerignore
