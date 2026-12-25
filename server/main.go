@@ -219,7 +219,6 @@ func newServer(addr string, rec *recorder, a api, wr *writer) *http.Server {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET "+apiPrefix+"luns", a.listLUNs)
 	mux.HandleFunc("GET "+apiPrefix+"host-groups", a.listHostGroups)
-	mux.HandleFunc("GET "+extensionRoute, serveExtension)
 	mux.HandleFunc("GET "+chapRoute, a.getCHAP)
 	mux.HandleFunc("GET "+snapshotsRoute, a.getSnapshots)
 	mux.HandleFunc("GET "+usageRoute, slow(a.getSnapshotUsage))
