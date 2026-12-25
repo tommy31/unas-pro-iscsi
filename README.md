@@ -1,6 +1,6 @@
 # unas-pro-kit
 
-Adds what a Ubiquiti UNAS Pro lacks, next to UniFi Drive: iSCSI, an S3 server, and volumes for Kubernetes. No file shipped by Ubiquiti is modified.
+Adds what a Ubiquiti UNAS Pro lacks, next to UniFi Drive: iSCSI, an S3 server, volumes for Kubernetes, and a secrets vault. No file shipped by Ubiquiti is modified.
 
 Status: experimental. Supported hardware and versions: [Compatibility](docs/installation.md#compatibility).
 
@@ -13,6 +13,7 @@ Status: experimental. Supported hardware and versions: [Compatibility](docs/inst
 | iSCSI | LUNs and Host Groups managed from the iSCSI screens of Drive, with CHAP, scheduled snapshots and figures on the dashboard | always | [features/iscsi](features/iscsi/README.md) |
 | S3 | a Drive shared drive served over S3 and HTTPS, and an S3 page in Drive | on request | [features/s3](features/s3/README.md) |
 | Kubernetes | one LUN per PersistentVolume, through a CSI driver and its Helm chart | on request | [features/kubernetes](features/kubernetes/README.md) |
+| Secrets | a key/value vault (OpenBao) with a Secrets page in Drive, readable from Kubernetes. Prototype | on request | [features/secrets](features/secrets/README.md) |
 
 ![The iSCSI screen of UniFi Drive, listing five LUNs served by LIO](docs/images/drive-iscsi-luns.png)
 
@@ -49,6 +50,7 @@ UniFi OS and Drive stay as Ubiquiti ships them. The kit adds its own files besid
 | network | port 3260 (iSCSI), open once a Host Group exists |
 | with S3 | `unas-s3.service`, a certificate and key pairs, one port (9000 by default) |
 | with Kubernetes | a token, one more nginx rule, an API under `/unas-iscsi/csi/v1/` |
+| with Secrets | `/persistent/unas-secrets/` (OpenBao, its data and its key), `unas-bao.service`, `unas-secretsd.service`, two users, one more nginx rule; on request, one HTTPS port (8200 by default) |
 
 The names on the NAS are those of the first feature: `unas-iscsid`, `/persistent/unas-iscsi`.
 
@@ -56,7 +58,7 @@ The names on the NAS are those of the first feature: `unas-iscsid`, `/persistent
 
 1. [Install the kit](docs/installation.md): build on a workstation, copy to the NAS, install. iSCSI comes with it.
 2. Reload Drive: an iSCSI entry appears in its menu.
-3. Optional: add [S3](features/s3/README.md) or [Kubernetes volumes](features/kubernetes/README.md).
+3. Optional: add [S3](features/s3/README.md), [Kubernetes volumes](features/kubernetes/README.md) or the [secrets vault](features/secrets/README.md).
 
 ## Repository
 

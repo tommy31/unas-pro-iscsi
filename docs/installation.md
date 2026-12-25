@@ -1,6 +1,6 @@
 # Installation
 
-Builds the kit on a workstation, copies it to a UNAS Pro and installs it, with [iSCSI](../features/iscsi/README.md). [S3](../features/s3/README.md) and [Kubernetes volumes](../features/kubernetes/README.md) are added afterwards, from their own guide. What ends up on the NAS is listed in the [README](../README.md#what-it-deploys-on-the-nas).
+Builds the kit on a workstation, copies it to a UNAS Pro and installs it, with [iSCSI](../features/iscsi/README.md). [S3](../features/s3/README.md), [Kubernetes volumes](../features/kubernetes/README.md) and the [secrets vault](../features/secrets/README.md) are added afterwards, from their own guide. What ends up on the NAS is listed in the [README](../README.md#what-it-deploys-on-the-nas).
 
 ## Compatibility
 
@@ -80,7 +80,7 @@ ssh "$NAS" 'bash /persistent/unas-iscsi/create-lun-storage.sh'
 ssh "$NAS" 'bash /persistent/unas-iscsi/install.sh'
 ```
 
-**10. Check.** Expected: six times `active`, then `/volume/<pool identifier>` and `/mnt/iscsi`, then the nginx rules by group: `screens active`, `extension active` with the main script of Drive, `kubernetes off`. If the `/volume/` line is missing, see [Recovery](#recovery).
+**10. Check.** Expected: six times `active`, then `/volume/<pool identifier>` and `/mnt/iscsi`, then the nginx rules by group: `screens active`, `extension active` with the main script of Drive, `kubernetes off`, `secrets off`. If the `/volume/` line is missing, see [Recovery](#recovery).
 
 ```bash
 ssh "$NAS" 'systemctl is-active usd unifi-drive unas-iscsi-modules rtslib-fb-targetctl unas-iscsid unas-iscsi-nginx; findmnt -rn -t btrfs -o TARGET; cat /run/unas-iscsi-nginx.state'
@@ -94,12 +94,12 @@ Reload Drive in the browser: an iSCSI entry appears in its menu. Then reboot the
 
 The kit depends on one answer of Drive, on the calls of its iSCSI screens and on its manifest, which names its main script. A new name for that script needs nothing: the nginx rules are applied again when the manifest changes. When an update changes something else, the iSCSI menu or what the kit adds to the screens disappears, or the screens show errors. The targets keep serving. For what the kit adds, the console of the browser names the file concerned: see [Drive interface override](drive-ui.md#how-to-change-it).
 
-`/run/unas-iscsi-nginx.state` holds one line per group of rules (`screens`, `extension`, `kubernetes`):
+`/run/unas-iscsi-nginx.state` holds one line per group of rules (`screens`, `extension`, `kubernetes`, `secrets`):
 
 | State | Meaning |
 |---|---|
 | `active` | in place |
-| `off` | not asked for: the volume API is not enabled |
+| `off` | not asked for: the volume API is not enabled, or the secrets vault is not installed |
 | `refused` | `nginx -t` refused it. It was withdrawn alone and kept in `/persistent/unas-iscsi/rejected/` |
 | `failed` | something it needs is missing; the line says what |
 | `skipped` | it needs a group that is not in place |
@@ -112,6 +112,7 @@ Experimental. A firmware update is expected to reset `/etc` and the installed pa
 
 1. Run the `uname -r` of step 2. If the kernel release changed, adapt `KVER` and `LOCALVER` in `features/iscsi/modules/build.sh`, then redo steps 2, 3 and 6. The old modules refuse to load on another kernel.
 2. Redo steps 7 and 9. `install.sh` brings back the saved targets.
+3. With S3 or the secrets vault, run `s3-install.sh` or `secrets-install.sh` again: each keeps what it created.
 
 ### Recovery
 
@@ -123,7 +124,7 @@ ssh "$NAS" 'systemctl disable rtslib-fb-targetctl.service unas-iscsid.service un
 
 ### Uninstall
 
-Disconnect every iSCSI host first, and remove the [S3 server](../features/s3/README.md) if it is installed. Then choose what happens to the LUN images:
+Disconnect every iSCSI host first, and remove the [S3 server](../features/s3/README.md) and the [secrets vault](../features/secrets/README.md) if they are installed. Then choose what happens to the LUN images:
 
 ```bash
 ssh "$NAS" 'bash /persistent/unas-iscsi/uninstall.sh --keep-luns'     # the subvolume @iscsi and its images stay
@@ -158,3 +159,5 @@ ssh "$NAS" 'bash -s -- --keep-luns' < platform/nas/uninstall.sh
 | `S3_SHARE` | S3 only: name of the Drive shared drive whose folder `buckets` holds the buckets |
 | `S3_PORT` | S3 only: TCP port of the server, 1024 to 65535; `9000` in the example file |
 | `S3_HOSTS` | S3 only: IPv4 addresses and DNS names in lower case the clients use, separated by commas; the certificate is made for them |
+| `SECRETS_HOSTS` | secrets vault only: IPv4 addresses and DNS names in lower case the clients of the network use, separated by commas, the address the vault listens on first; empty for the loopback only |
+| `SECRETS_PORT` | secrets vault only: TCP port of its HTTPS listener, 1024 to 65535, read only with `SECRETS_HOSTS`; `8200` in the example file |
