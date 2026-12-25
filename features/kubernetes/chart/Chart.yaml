@@ -11,9 +11,9 @@ keywords:
   - storage
   - unas
 
-home: https://github.com/tommy31/unas-pro-iscsi
+home: https://github.com/tommy31/unas-pro-kit
 sources:
-  - https://github.com/tommy31/unas-pro-iscsi
+  - https://github.com/tommy31/unas-pro-kit
 
 maintainers:
   - name: homelab
