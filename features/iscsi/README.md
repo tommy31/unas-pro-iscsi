@@ -49,7 +49,7 @@ Data:
 - A snapshot is not a backup. It stays on the same volume as its LUN: it protects from a mistake, not from the loss of the pool or of the NAS.
 - A snapshot holds what the disk held at that instant, as after a power cut. Flush an application that keeps data in memory before taking one.
 - A restored LUN keeps the file system identifier (UUID) of the original. Do not mount both on the same host without changing it.
-- Deleting a LUN erases its image file, with no recycle bin. A LUN that has snapshots cannot be deleted: turn its schedule off and delete its snapshots first.
+- Deleting a LUN erases its image file, with no recycle bin. Its snapshots and its snapshot schedule are deleted with it: restore a snapshot as a new LUN first to keep its data.
 - Thin LUNs and snapshots share the pool with Drive and can fill it. A snapshot is refused when the free space is lower than the data it shares, but nothing is reserved.
 - A LUN with snapshots fragments: each block it shares is written elsewhere at its first overwrite.
 

@@ -355,3 +355,49 @@ func TestDeleteAllSnapshots(t *testing.T) {
 		t.Errorf("delete the LUN afterwards: got %d %s, want 200", status, answer)
 	}
 }
+
+// TestDeletingALUNDeletesItsSnapshots checks that a deleted LUN leaves
+// nothing behind: neither its snapshots, nor their directory, nor its image,
+// nor its schedule.
+func TestDeletingALUNDeletesItsSnapshots(t *testing.T) {
+	s := newScheduleSetup(t)
+	if status, answer := s.send(t, http.MethodPatch, schedulePath, hourlyBody, nil); status != http.StatusOK {
+		t.Fatalf("set: %d %s", status, answer)
+	}
+	if status, answer := s.send(t, http.MethodPost, snapshotsPath, "", nil); status != http.StatusOK {
+		t.Fatalf("snapshot by hand: %d %s", status, answer)
+	}
+	if got := s.tick(t, "12-24 13:00:00"); len(got) != 2 {
+		t.Fatalf("snapshots are %v, want one by hand and one scheduled", got)
+	}
+	if status, answer := s.send(t, http.MethodDelete, "luns/serial-db1", "", nil); status != http.StatusOK || answer != "{}" {
+		t.Fatalf("delete the LUN: got %d %s, want 200 {}", status, answer)
+	}
+	for _, gone := range []string{filepath.Join(s.lunDir, snapshotDir, "db1"), filepath.Join(s.lunDir, "db1.img")} {
+		if _, err := os.Stat(gone); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("%s is still there: %v", gone, err)
+		}
+	}
+	plans, err := loadSchedules(s.lunDir)
+	if err != nil || len(plans) != 0 {
+		t.Errorf("schedules after the delete: %v %v, want none", plans, err)
+	}
+}
+
+// TestDeletingALUNKeepsWhatItCannotDelete checks that a snapshot that cannot
+// be deleted is reported, and that the image of the LUN stays.
+func TestDeletingALUNKeepsWhatItCannotDelete(t *testing.T) {
+	s := newScheduleSetup(t)
+	if status, answer := s.send(t, http.MethodPost, snapshotsPath, "", nil); status != http.StatusOK {
+		t.Fatalf("snapshot: %d %s", status, answer)
+	}
+	// A directory that has the name of a snapshot and holds a file cannot be removed as one.
+	put(t, filepath.Join(s.lunDir, snapshotDir, "db1", "20260101T000000Z.img", "inside"), "kept")
+	status, answer := s.send(t, http.MethodDelete, "luns/serial-db1", "", nil)
+	if status != http.StatusInternalServerError {
+		t.Errorf("delete with a snapshot that stays: got %d %s, want 500", status, answer)
+	}
+	if _, err := os.Stat(filepath.Join(s.lunDir, "db1.img")); err != nil {
+		t.Errorf("the image was deleted although a snapshot remains: %v", err)
+	}
+}
