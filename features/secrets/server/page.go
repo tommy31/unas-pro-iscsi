@@ -12,13 +12,12 @@ const framePages = `
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <style nonce="{{.Nonce}}">
-:root { --bg: #fff; --fg: #212327; --muted: #6b7077; --line: #dfe2e6; --accent: #006fff; --danger: #c62828; --field: #f4f5f6; }
-[data-theme="dark"] { --bg: #1c1e21; --fg: #f4f5f6; --muted: #9aa0a6; --line: #3a3d42; --accent: #4797ff; --danger: #ff7b72; --field: #2b2d31; }
+:root { --bg: #fff; --fg: #212327; --text: #50565e; --muted: #808893; --line: #dfe2e6; --accent: #006fff; --danger: #f0383b; --field: rgba(33, 35, 39, 0.04); }
+[data-theme="dark"] { --bg: #1c1e21; --fg: #f4f5f6; --text: #c3c7cc; --muted: #9aa0a6; --line: #3a3d42; --accent: #4797ff; --danger: #ff7b72; --field: rgba(249, 250, 250, 0.06); }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 html, body { margin: 0; padding: 0; background: var(--bg); color: var(--fg); }
 body { padding: 10px; font: 13px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
-.name { font-weight: 600; margin-bottom: 8px; word-break: break-all; }
 .message { color: var(--muted); }
 .error { color: var(--danger); margin: 0 0 8px; }
 .value-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: flex-start; }
@@ -29,10 +28,16 @@ button[type="submit"] { background: var(--accent); border-color: var(--accent); 
 textarea { font: inherit; font-family: ui-monospace, Menlo, Consolas, monospace; color: var(--fg); background: var(--bg); border: 1px solid var(--line); border-radius: 4px; padding: 4px 6px; width: 100%; resize: vertical; }
 .actions { display: flex; gap: 6px; margin-top: 10px; }
 .spacer { flex: 1 1 auto; }
-html.field, html.field body { background: transparent; margin: 0; padding: 0; }
-html.field .label { display: block; font-size: 12px; color: var(--muted); margin: 0 0 4px; }
-html.field textarea { display: block; border: 0; border-radius: 4px; padding: 7px 8px; background: var(--field); min-height: 32px; max-height: 160px; resize: none; font: 13px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; box-sizing: border-box; }
-html.field .error { font-size: 12px; margin: 6px 0 0; }
+html.field, html.line, html.field body, html.line body { background: transparent; margin: 0; padding: 0; }
+html.field body, html.line body { font: 13px/20px Inter, Lato, Arial, sans-serif; }
+html.field .label { display: block; font-size: 11px; line-height: 16px; color: var(--muted); margin: 0 0 4px; }
+html.field textarea { display: block; border: 0; border-radius: 4px; padding: 6px 8px; background: var(--field); color: var(--fg); min-height: 32px; max-height: 160px; resize: none; font: inherit; box-sizing: border-box; }
+html.field .error { font-size: 11px; line-height: 16px; margin: 2px 0 0; }
+html.line .value-row { flex-wrap: nowrap; gap: 8px; color: var(--text); }
+html.line .label { min-width: 33%; white-space: nowrap; }
+html.line .value { text-align: right; }
+html.line .buttons { gap: 12px; flex-shrink: 0; }
+html.line button { border: 0; border-radius: 0; padding: 0; line-height: 20px; }
 </style>
 </head>
 <body>
@@ -113,8 +118,8 @@ html.field .error { font-size: 12px; margin: 6px 0 0; }
 {{end}}
 
 {{define "view"}}{{template "head" .}}
-<div class="name">{{.Name}}</div>
 <div class="value-row">
+  <span class="label">Value</span>
   <span class="value"><span class="mask">••••••••</span><code class="real" hidden>{{.Value}}</code></span>
   <span class="buttons">
     <button type="button" data-action="reveal">Reveal</button>
@@ -127,7 +132,7 @@ html.field .error { font-size: 12px; margin: 6px 0 0; }
 {{define "edit"}}{{template "head" .}}
 <form id="field" method="post" action="frame/save">
 <input type="hidden" name="theme" value="{{.Theme}}">
-<label class="label" for="value">Value</label>
+<label class="label" for="value">Value*</label>
 <textarea id="value" name="value" rows="1" aria-label="Value">{{.Value}}</textarea>
 {{if .Error}}<p class="error" role="alert" data-event="refused">{{.Error}}</p>{{end}}
 </form>
