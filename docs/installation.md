@@ -153,7 +153,7 @@ Do not stop `rtslib-fb-targetctl.service` on a NAS in service: stopping it remov
 
 ### Uninstall
 
-Disconnect every iSCSI host first. If the [S3 server](../features/s3/README.md#s3-server-optional) is installed, remove it first with `s3-uninstall.sh`: `uninstall.sh` stops otherwise, because it deletes the directory the S3 server needs. Then choose what happens to the LUN images:
+Disconnect every iSCSI host first. If the [S3 server](../features/s3/README.md) is installed, remove it first with `s3-uninstall.sh`: `uninstall.sh` stops otherwise, because it deletes the directory the S3 server needs. Then choose what happens to the LUN images:
 
 ```bash
 ssh "$NAS" 'bash /persistent/unas-iscsi/uninstall.sh --keep-luns'

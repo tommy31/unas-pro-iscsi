@@ -1,53 +1,44 @@
 # S3
 
-An S3 server on a UNAS Pro, served from a UniFi Drive shared drive, and a page for it in the Drive interface. Optional. Paths are given from the root of the repository.
+An S3 server on a UNAS Pro, served from a UniFi Drive shared drive, with a page for it in Drive. Optional. It needs the kit installed first: see [docs/installation.md](../../docs/installation.md).
 
-It needs the platform installed first: see [docs/installation.md](../../docs/installation.md).
+![The S3 page in Drive, at /drive/s3: the list of the buckets](../../docs/images/drive-s3-buckets.png)
 
-## S3 server (optional)
+## What it does
 
-Serves one UniFi Drive shared drive over S3 and HTTPS, for example as a backup target for a Kubernetes cluster. It uses the `rclone` binary Ubiquiti ships on the NAS (`/usr/sbin/rclone`, package `unifi-rclone`, version 1.74.4) through its `serve s3` command. Nothing is downloaded: the installation adds one systemd unit, one certificate and one file of key pairs. The iSCSI installation does not need it and ignores its settings. It is installed on its own, from the files `deploy.sh` copies.
+- Serves the folder `buckets` of one Drive shared drive over S3 and HTTPS, with the `rclone` Ubiquiti ships on the NAS (`rclone serve s3`). Nothing is downloaded.
+- A bucket is a folder of `buckets`. An object is a plain file, which Drive and SMB show too.
+- A client connects with a key pair (AWS signature version 4), on a port of its own (9000 by default), and trusts the self-signed certificate of the server.
+- Adds an "S3" page to Drive, at `/drive/s3`: buckets, folders and objects, upload, download and deletion, and the values a client needs.
 
-### How the S3 server works
+## How to use it
 
-- The buckets are the folders of the folder `buckets`, at the root of the shared drive. `s3-install.sh` creates this folder; nothing else of the shared drive is served. Each object is a plain file below its bucket, which Drive and SMB show in the folder `buckets`, with the group and permissions of their own files. A file written there by Drive or over SMB becomes an object within about five seconds.
-- The server runs as `unifi-drive`, the user Drive runs as, and creates files `0660` and folders `0770`, as SMB does. It can write to the folder `buckets` of the shared drive of `S3_SHARE` and nowhere else.
-- It mounts nothing. Its unit is ordered after `usd` and `unifi-drive`, and refuses to start when the Drive volume is not mounted or when the folder `buckets` no longer exists.
-- HTTPS only, TLS 1.2 or later, on its own port, on every network interface. `s3-install.sh` creates one self-signed certificate for the addresses and names of `S3_HOSTS`. The clients are given this certificate and trust nothing else.
-- A client signs its requests with a key pair (AWS signature version 4). The key pairs are in a root-only file that systemd reads; they never appear on a command line. They are in the environment of the server process, which root and the processes of Drive can read. Without any key pair rclone would serve everyone: the unit refuses to start instead.
+### Install
 
-### Install the S3 server
+**1. Drive: create the shared drive** that will hold the buckets, for example `s3`. Its name only uses letters, digits, dots, dashes and underscores. A shared drive that already holds files can be used: only its folder `buckets` is served.
 
-**1. Drive: create the shared drive**
-
-Create a shared drive that will hold the buckets, for example `s3`. Its name must only use letters, digits, dots, dashes and underscores. A shared drive that already holds files can be used: only its folder `buckets` is served.
-
-**2. Workstation: settings, then copy**
-
-In `platform/nas/settings.env`, set `S3_SHARE` to the name of the shared drive and `S3_HOSTS` to the addresses and names the clients will use, for example `S3_HOSTS=192.168.1.106,unas.lan`. `S3_PORT` is `9000` in the example file. Then copy the files again:
+**2. Workstation: settings, then copy.** In `platform/nas/settings.env`, set `S3_SHARE` to the name of the shared drive and `S3_HOSTS` to the addresses and names the clients will use, for example `S3_HOSTS=192.168.1.106,unas.lan`. The certificate is made for them. `S3_PORT` is `9000` in the example file.
 
 ```bash
 ./deploy.sh "$NAS"
 ```
 
-**3. NAS: install and start**
+**3. NAS: install and start.** The script checks its preconditions, creates the folder `buckets`, the certificate and one random key pair, then starts `unas-s3.service`.
 
 ```bash
 ssh "$NAS" 'bash /persistent/unas-iscsi/s3-install.sh'
 ```
 
-It checks its preconditions before changing anything: the settings, rclone, the Drive volume, the shared drive, the port. On the first run it creates the folder `buckets` at the root of the shared drive, as the user of Drive, then the certificate and one random key pair in `/persistent/unas-iscsi/s3/`. It then writes `unas-s3.service`, enables it, restarts it, and waits until the server answers. It prints where the key pair is, never the key pair.
-
-**4. Workstation: get the certificate and a key pair**
+**4. Workstation: get the certificate and a key pair.** The second command prints one line, `RCLONE_AUTH_KEY='"<access key id>,<secret access key>"'`.
 
 ```bash
 ssh "$NAS" 'cat /persistent/unas-iscsi/s3/tls.crt' > unas-s3.crt
 ssh "$NAS" 'cat /persistent/unas-iscsi/s3/auth.env'
 ```
 
-The second command prints one line, `RCLONE_AUTH_KEY='"<access key id>,<secret access key>"'`.
+### Connect a client
 
-### Example with the AWS CLI
+With the AWS CLI:
 
 ```bash
 export AWS_ACCESS_KEY_ID='<access key id>' AWS_SECRET_ACCESS_KEY='<secret access key>'
@@ -58,163 +49,84 @@ aws --endpoint-url https://192.168.1.106:9000 s3 cp README.md s3://backups/READM
 aws --endpoint-url https://192.168.1.106:9000 s3 ls s3://backups
 ```
 
-The folder `backups` now exists in the shared drive, with `README.md` in it. The address must be one of `S3_HOSTS`. The region can be any value.
+- The address is one of `S3_HOSTS`. The region can be any value.
+- The bucket goes in the path of the address, not in the host name (path-style addressing).
+- The two `CHECKSUM` variables are needed with the AWS CLI 2.23 or later, and have their equivalent in other recent AWS SDKs. Without them rclone refuses the uploads with `MissingContentLength`.
 
-The two `CHECKSUM` variables are needed with the AWS CLI 2.23 or later: by default it adds a checksum trailer to every upload, which rclone refuses with `MissingContentLength`. Other recent AWS SDKs have the same two settings. The bucket goes in the path of the address, not in the host name (path-style addressing).
-
-### More key pairs
-
-Every key pair has full access to every bucket. To give each client its own, edit `/persistent/unas-iscsi/s3/auth.env` on the NAS and add pairs to its single line:
-
-```
-RCLONE_AUTH_KEY='"<id 1>,<secret 1>","<id 2>,<secret 2>"'
-```
-
-An id is 3 letters or digits or more, a secret 16 or more. Keep both kinds of quotes: rclone needs the double quotes, and systemd would remove them without the single quotes. Then run `s3-install.sh` again: it checks the file and restarts the server. Removing a pair the same way revokes it.
-
-### Change the names, renew the certificate
-
-`s3-install.sh` never replaces the certificate by itself, because every client holds a copy. When `S3_HOSTS` gains a name the certificate does not cover, or when the certificate expires (after ten years), the script stops and says so. Remove `tls.crt` and `tls.key` from `/persistent/unas-iscsi/s3/`, run the script again, and give the new certificate to every client.
-
-### After a firmware update, with the S3 server
-
-Experimental. A firmware update is expected to reset `/etc` and to keep `/persistent`: run `s3-install.sh` again. It finds the certificate and the key pairs and keeps them. If the update changed rclone and it no longer serves S3 with the options of the unit, the script says so.
-
-### Uninstall the S3 server
-
-```bash
-ssh "$NAS" 'bash /persistent/unas-iscsi/s3-uninstall.sh'
-```
-
-It stops the server and removes its unit, its certificate, its private key and its key pairs. The objects are never touched: they stay in the shared drive. A later `s3-install.sh` creates a new certificate and a new key pair.
-
-To stop the server and keep the certificate and the key pairs:
-
-```bash
-ssh "$NAS" 'systemctl disable --now unas-s3.service'
-```
-
-### What the S3 server changes on the NAS
-
-| Where | What |
-|---|---|
-| `/persistent/unas-iscsi/s3/` | `tls.crt`, `tls.key` and `auth.env`, readable by root only |
-| `/etc/systemd/system/` | `unas-s3.service` and the link that enables it |
-| the shared drive of `S3_SHARE` | the folders and files the S3 clients write |
-| network | one more open port, `S3_PORT` |
-
-### Limits of the S3 server
-
-rclone marks `serve s3` as experimental. The figures below are those of rclone 1.74.4.
-
-- **An object sent in several parts is held in memory.** rclone keeps every part in memory, then a second copy to assemble them: a 300 MiB object sent in 8 MiB parts takes about 660 MiB. The unit limits the server to 2 GiB, without swap. At the same ratio an object sent in parts cannot exceed roughly 900 MiB, less when several are sent at once. Past the limit the kernel stops the server, systemd restarts it five seconds later, the uploads in progress fail, and nothing partial is left in the bucket. An object sent in one request is written as it arrives (about 60 MiB of memory for 300 MiB). Keep the objects a client sends in parts well below this size. To change the limit, edit `MemoryMax` in `features/s3/nas/units/unas-s3.service`, then run `deploy.sh` and `s3-install.sh` again.
-- **No versioning, no object lock, no retention, no lifecycle rule.** A client that needs immutable backups cannot get them here. rclone implements the bucket and object operations listed in its documentation of `serve s3`, and answers `Unimplemented` to the rest.
-- **One level of access.** Every key pair reads, writes and deletes everything in the folder `buckets`. There is no bucket policy, no ACL, no read-only key.
-- **No ETag in the listings.** The unit turns it off (`--etag-hash=`): with the default of rclone, listing a folder reads every object of it entirely the first time (300 MiB read to list one 300 MiB object). An upload still returns the MD5 of what was received. A client that relies on the ETag of a listing or of `HeadObject` gets an empty one.
-- **Metadata are kept in memory only**, according to the documentation of rclone: the content type and the user metadata of an object are lost when the server restarts. The modification time is kept.
-- Files placed directly in the folder `buckets`, outside any bucket, are not visible over S3. Deleting the last object of a folder removes the folder. Creating a bucket whose name is shorter than 3 characters is refused.
-- rclone deletes the file of an object directly: an object deleted over S3 does not go to the recycle bin of Drive.
-- The certificate is self-signed: each client must be given it.
-- The server listens on every network interface, like the iSCSI portal.
-
-- Drive is not told about the files S3 clients create and delete in the shared drive: its index, its search, its quotas and its snapshots may not follow them.
-- Pool operations in Drive (eject, RAID change) while the server runs are not supported: the server keeps the shared drive in use.
-
-## S3 page in Drive
-
-Drive has no screen for S3. When the [S3 server](#s3-server-optional) is set up, this repository adds one, without modifying any Ubiquiti file: an "S3" entry in the navigation rail, next to iSCSI, and a page in the layout of the iSCSI screen.
+### Use the page
 
 | Address | Shows |
 |---|---|
-| `/drive/s3` | the buckets, with their number of objects, their size and their folder in Drive; "Create Bucket" |
-| `/drive/s3/<bucket>/` | the folders and objects of a bucket; upload, new folder, download, delete; a card with the size of the bucket and the endpoint, bucket name and access key to copy |
-| `/drive/s3/<bucket>/<folder>/` | the same, inside a folder; each part of the address is percent-encoded |
+| `/drive/s3` | the buckets, with their number of objects and their size; "Create Bucket" |
+| `/drive/s3/<bucket>/` | the folders and objects of a bucket; upload, new folder, download, delete; the endpoint, the bucket name and the access key to copy |
 
-![The S3 page in Drive, at /drive/s3: the list of the buckets](../../docs/images/drive-s3-buckets.png)
-
-*`/drive/s3`: the buckets, with the S3 entry in the rail on the left.*
+"Connection Details" gives the state of the server, the endpoints, the key IDs and the certificate to download.
 
 ![The view of a bucket, with its objects and the card of the values a client needs](../../docs/images/drive-s3-bucket.png)
 
-*`/drive/s3/test/`: the objects of a bucket and its card. The access key is masked in this capture.*
+### Maintain
 
-"Connection Details", in the left column, opens a panel with the state of the server, the endpoints, the key IDs and the certificate to download. The page never shows a secret key: `unas-iscsid` does not send one.
-
-### How the S3 page works
-
-1. `server/ext/drive.js` loads `server/ext/s3.js`, a script of its own that `unas-iscsid` serves behind the UniFi OS session.
-2. `unas-iscsid` answers the calls of the page as an S3 client of the local server: it signs each call with the first key pair of `/persistent/unas-iscsi/s3/auth.env` and trusts only `/persistent/unas-iscsi/s3/tls.crt`. rclone stays the only program that writes in the shared drive.
-3. Drive has no route for `/drive/s3` and sends the browser to its dashboard when it sees such an address. Two rules of `platform/nas/nginx/shared-runnable-iscsi-ext.conf` prevent that:
-   - the loader sets a guard before Drive starts. While the address is one of the S3 page, the guard keeps the history events (`popstate`, and the `pushstate` and `replacestate` events that UniFi OS adds) from Drive. Without the guard, `s3.js` adds nothing and says so in the console of the browser;
-   - a reload or a link asks nginx for `/drive/s3/...`: nginx answers with a redirect to `/drive/iscsi/luns` and carries the address in the fragment. The page takes it back once Drive is up.
-
-The entry is a copy of the iSCSI entry of the rail, found by the names Drive gives to the parts of its rail (`NavigationRoot`, `NavigationEntry`, a child with the role `link` and the label `iSCSI`). When Drive draws its rail differently, no entry is added and Drive is left as it is.
-
-| Call | Role |
+| To | Do |
 |---|---|
-| `GET /api/v2/iscsi/ext/s3.js` | the script of the page |
-| `GET /api/v2/iscsi/ext/s3/status` | state of the server (`running`, `stopped`, `not_installed`, `not_configured`, `error`), shared drive, folder of the buckets, endpoints, key IDs, end of validity of the certificate |
-| `GET /api/v2/iscsi/ext/s3/certificate` | the certificate of the server |
-| `GET`, `POST /api/v2/iscsi/ext/s3/buckets` | list the buckets; create one, `{"name"}` |
-| `DELETE /api/v2/iscsi/ext/s3/buckets/{bucket}?expect=N` | delete a bucket and its N objects |
-| `GET /api/v2/iscsi/ext/s3/buckets/{bucket}/objects?prefix=&token=` | one page of a folder: its folders, up to 1000 objects, the token of the next page |
-| `DELETE /api/v2/iscsi/ext/s3/buckets/{bucket}/objects?prefix=&expect=N` | delete a folder and its N objects |
-| `GET /api/v2/iscsi/ext/s3/buckets/{bucket}/usage?prefix=` | number and size of the objects below a prefix |
-| `GET /api/v2/iscsi/ext/s3/buckets/{bucket}/exists?key=` | whether an object exists |
-| `GET`, `PUT`, `DELETE /api/v2/iscsi/ext/s3/buckets/{bucket}/object?key=` | download, upload or delete one object |
+| add or revoke a key pair | edit `/persistent/unas-iscsi/s3/auth.env` on the NAS: `RCLONE_AUTH_KEY='"<id 1>,<secret 1>","<id 2>,<secret 2>"'`, an id of 3 letters or digits or more, a secret of 16 or more. Keep both kinds of quotes. Then run `s3-install.sh` again |
+| change the names, or renew the certificate after ten years | remove `tls.crt` and `tls.key` from `/persistent/unas-iscsi/s3/`, run `s3-install.sh` again, give the new certificate to every client |
+| recover after a firmware update | run `s3-install.sh` again: it keeps the certificate and the key pairs. Experimental |
+| stop the server and keep its certificate and key pairs | `systemctl disable --now unas-s3.service` |
+| uninstall | `ssh "$NAS" 'bash /persistent/unas-iscsi/s3-uninstall.sh'`: removes the unit, the certificate and the key pairs. The objects stay in the shared drive |
 
-Every call needs an allowed role, reading included: listing and downloading objects is access to data. A change also needs the CSRF token of the session and is recorded, with the bucket and the object, never with a secret.
+## Warnings and recommendations
 
-### Limits of the S3 page
+Security:
 
-- A bucket name has 3 to 63 lower-case letters, digits or dashes. A folder created in Drive with another name is listed with a grey dot: some S3 clients refuse it.
-- An upload is one object of at most 1 GiB, the largest body nginx accepts. Use an S3 client for more.
-- A bucket or a folder is deleted from the page only when it holds at most 1000 objects, after its name is typed. `expect` is the number of objects the user was shown: the service refuses when it has changed.
-- A size is measured for at most 5 seconds and 50 000 objects; above that the page says "More than".
-- A folder exists only while it holds an object: "New Folder" creates nothing until an object is uploaded into it.
-- A download is always sent as a file to save, so that an object can never run as a page of the NAS.
+- Every key pair reads, writes and deletes everything in `buckets`: there is no bucket policy and no read-only key. Give each client its own pair, so that it can be revoked.
+- The server listens on every network interface.
+- The certificate is self-signed: give it to each client instead of turning the verification off.
+- The key pairs are in a root-only file and in the environment of the server process, which the processes of Drive can read. The page never shows a secret key.
 
-## Files
+Data:
 
-| Path, under `features/s3/` | Role |
+- An object deleted over S3 does not go to the recycle bin of Drive.
+- No versioning, no object lock, no retention, no lifecycle rule: immutable backups are not possible.
+- An object sent in several parts is held in memory, about twice its size. The server is limited to 2 GiB and restarts beyond: keep such objects below about 900 MiB. An object sent in one request is written as it arrives. To change the limit, edit `MemoryMax` in `features/s3/nas/units/unas-s3.service`, then run `deploy.sh` and `s3-install.sh` again.
+- From the page, an upload is one object of at most 1 GiB. Use an S3 client for more.
+- The content type and the user metadata of an object are lost when the server restarts.
+
+Limits:
+
+- rclone marks `serve s3` as experimental.
+- The listings and `HeadObject` return an empty ETag.
+- A bucket name has 3 to 63 lower-case letters, digits or dashes.
+- From the page, a bucket or a folder is deleted only when it holds at most 1000 objects.
+- A folder exists only while it holds an object. A file placed directly in `buckets`, outside a bucket, is not visible over S3.
+- Drive is not told about the files S3 clients create and delete: its index, its search, its quotas and its snapshots may not follow them.
+- Pool operations in Drive (eject, RAID change) while the server runs are not supported.
+
+## Reference
+
+API of the page, under `/proxy/drive/api/v2/iscsi/ext/s3/`. Every call needs an allowed role, reading included; a change also needs the CSRF token.
+
+| Route | Methods |
 |---|---|
-| `nas/s3-install.sh` | installs and starts the S3 server |
-| `nas/s3-uninstall.sh` | removes the S3 server and keeps the objects |
-| `nas/units/unas-s3.service` | unit of the server, a template filled in by `s3-install.sh` |
-| `tests/` | tests of the two scripts, of the server and of the API of the page |
+| `status`, `certificate` | `GET` |
+| `buckets` | `GET`; `POST` with `{"name"}` |
+| `buckets/{bucket}?expect=N` | `DELETE` a bucket and its N objects |
+| `buckets/{bucket}/objects?prefix=&token=` | `GET` one page of a folder; `DELETE` with `expect=N` |
+| `buckets/{bucket}/usage?prefix=` | `GET` the number and size of the objects |
+| `buckets/{bucket}/exists?key=` | `GET` |
+| `buckets/{bucket}/object?key=` | `GET`, `PUT`, `DELETE` one object |
 
-The API of the page and its script are part of `unas-iscsid`, in `server/` (`s3.go`, `ext/s3.js`). The rules that keep the `/drive/s3` addresses are in `platform/nas/nginx/shared-runnable-iscsi-ext.conf`.
-
-## Tests
-
-All tests run in disposable containers, from the root of the repository.
-
-`s3-install.sh` and `s3-uninstall.sh`, against fake system commands and the real `openssl`:
+Tests, in disposable containers, from the root of the repository:
 
 ```bash
+# s3-install.sh and s3-uninstall.sh
 docker run --rm -v "$PWD:/repo:ro" debian:trixie bash /repo/features/s3/tests/test-s3-install.sh
-```
-
-```bash
 docker run --rm -v "$PWD:/repo:ro" debian:trixie bash /repo/features/s3/tests/test-s3-uninstall.sh
-```
 
-The S3 server itself. The container plays the NAS: a real systemd runs the unit installed by `s3-install.sh`, with the rclone release of the NAS, and the AWS CLI and rclone talk to it. The first command builds the image, the second needs a privileged container:
-
-```bash
+# The server, under a real systemd, with the rclone release of the NAS
 docker build -q -t unas-s3-test -f features/s3/tests/s3-server.Dockerfile features/s3/tests
-```
-
-```bash
 docker run --rm --privileged --cgroupns=private --tmpfs /run --tmpfs /run/lock -v "$PWD:/repo:ro" unas-s3-test bash /repo/features/s3/tests/test-s3-server.sh
-```
 
-The API of the S3 page. `unas-iscsid`, built from `server/`, talks to the rclone release of the NAS, started with the options of `unas-s3.service`; `curl` plays nginx and the page. The first command builds the image:
-
-```bash
+# The API of the page, against a real rclone
 docker build -q -t unas-s3-page-test -f features/s3/tests/s3-page.Dockerfile features/s3/tests
-```
-
-```bash
 docker run --rm -v "$PWD:/repo:ro" unas-s3-page-test bash /repo/features/s3/tests/test-s3-page.sh
 ```
