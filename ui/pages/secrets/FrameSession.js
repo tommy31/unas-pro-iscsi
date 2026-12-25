@@ -1,9 +1,12 @@
-// Piece of the secrets page: the one frame at a time that shows or edits the values of a secret.
-// The page asks the service for a ticket (POST tickets, the path in the body), then points the frame at
-// its address, which holds the ticket and the theme and nothing else. The page listens to the frame
-// alone: a message counts when it comes from this frame and says "unas-secrets" (saved, cancelled,
-// height). A view frame is dropped VIEW_MS after it was shown; the page never keeps a value.
-// Reads: POST tickets, through pages/secrets/SecretsApi.js. Writes nothing.
+// Piece of the secrets page: the one value field at a time, which the secrets service draws inside a
+// side panel of the page: a view of a value, an empty field for a new secret, or the field of an edit.
+// The page asks the service for a ticket (POST tickets, the name in the body, never in an address), then
+// points the frame at its address, which holds the ticket and the theme and nothing else. The page
+// listens to the frame alone: a message counts when it comes from this frame and says "unas-secrets".
+// The page saves by sending a save ticket to the frame (postMessage to the frame alone); the frame saves
+// itself and tells the page "saved" or "refused"; it tells "filled" on each change, so the page knows
+// when a value is there. A view frame is dropped VIEW_MS after it was shown; the page never keeps a value.
+// Reads: POST tickets, through pages/secrets/SecretsApi.js. Writes nothing but the save message.
 // Used by: pages/secrets/BrowserState.js.
 kit.define("pages/secrets/FrameSession", function (drive) {
   var React = drive.React;
@@ -14,9 +17,10 @@ kit.define("pages/secrets/FrameSession", function (drive) {
   // The theme the frame draws in. The theme of Drive is not read yet, so the light one is always asked.
   var THEME = "light";
   var SOURCE = "unas-secrets";
-  var HEIGHT = { start: 320, least: 80, most: 600 };
+  var PAGE_SOURCE = "unas-secrets-page";
+  var HEIGHT = { field: 56, view: 320, least: 48, most: 600 };
 
-  // Returns the address of the frame that holds this ticket: the ticket and the theme, and no path.
+  // Returns the address of the frame that holds this ticket: the ticket and the theme, and no name.
   function srcOf(ticket) {
     return paths.API + "frame?ticket=" + encodeURIComponent(ticket) + "&theme=" + THEME;
   }
@@ -33,7 +37,14 @@ kit.define("pages/secrets/FrameSession", function (drive) {
       Boolean(event.data) && event.data.source === SOURCE;
   }
 
-  // Returns the hook of the page: the frame in view, the ref of its element, and the two ways to ask for one or to drop it.
+  // Returns the body of a ticket request: a compose names nothing, the other actions name the secret.
+  function bodyOf(mode, name, mustBeNew) {
+    if (mode === "compose") return { action: mode };
+    if (mode === "save") return { action: mode, name: name, mustBeNew: mustBeNew };
+    return { action: mode, name: name };
+  }
+
+  // Returns the hook of the page: the frame in view, the ref of its element, and the ways to show one, to save, or to drop it.
   return function useFrameSession(handlers) {
     var frame = React.useState(null);
     var node = React.useRef(null);
@@ -47,27 +58,37 @@ kit.define("pages/secrets/FrameSession", function (drive) {
       frame[1](null);
     }
 
-    // Asks for a ticket for this path, and shows the frame it opens; an answer that comes too late is dropped.
-    function request(mode, path) {
+    // Asks for a ticket and shows the frame it opens; an answer that comes too late is dropped.
+    function show(mode, name) {
       turn.current += 1;
       var asked = turn.current;
-      return api.send("POST", "tickets", { action: mode, path: path }).then(function (answer) {
+      return api.send("POST", "tickets", bodyOf(mode, name)).then(function (answer) {
         if (asked !== turn.current) return;
-        frame[1]({ id: asked, mode: mode, path: path, src: srcOf(answer.ticket), height: HEIGHT.start });
+        frame[1]({ id: asked, mode: mode, name: name, src: srcOf(answer.ticket), height: mode === "view" ? HEIGHT.view : HEIGHT.field, filled: false });
       });
     }
 
-    // Acts on what the frame says: its end, or the height it needs. A value never comes this way.
+    // Asks for a save ticket for this name and hands it to the frame, which saves the value it holds.
+    function save(name, mustBeNew) {
+      var target = node.current && node.current.contentWindow;
+      if (!target) return Promise.reject(new Error("the value field is not shown"));
+      return api.send("POST", "tickets", bodyOf("save", name, mustBeNew)).then(function (answer) {
+        target.postMessage({ source: PAGE_SOURCE, event: "save", ticket: answer.ticket }, "*");
+      });
+    }
+
+    // Acts on what the frame says: its height, whether it holds a value, or the end of a save.
     function receive(data) {
       if (data.event === "height") {
         var height = heightOf(data.height);
         if (height !== null) frame[1](function (now) { return now ? Object.assign({}, now, { height: height }) : now; });
+      } else if (data.event === "filled") {
+        frame[1](function (now) { return now ? Object.assign({}, now, { filled: data.filled === true }) : now; });
       } else if (data.event === "saved") {
         close();
         latest.current.onSaved();
-      } else if (data.event === "cancelled") {
-        close();
-        latest.current.onCancelled();
+      } else if (data.event === "refused") {
+        latest.current.onRefused();
       }
     }
 
@@ -87,6 +108,6 @@ kit.define("pages/secrets/FrameSession", function (drive) {
       return function () { clearTimeout(timer); };
     }, [viewing]);
 
-    return { frame: frame[0], frameRef: node, request: request, close: close };
+    return { frame: frame[0], frameRef: node, show: show, save: save, close: close };
   };
 });
