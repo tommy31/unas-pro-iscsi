@@ -14,12 +14,12 @@ test("the S3 entry opens the S3 page in the layout of Drive, and Drive does not 
   const renderer = await open("/dashboard", STOCK);
   await press(renderer, "S3");
   assert.equal(router.pathname, "/s3");
-  assert.deepEqual(menu(renderer), ["Dashboard", "Home", "[S3]", "BackupTasks", "UserMgmt", "Settings"]);
+  assert.deepEqual(menu(renderer), ["Dashboard", "Home", "[S3]", "Secrets", "BackupTasks", "UserMgmt", "Settings"]);
   assert.match(page(renderer), /Create Bucket .* S3 Server .* Not Installed .* Clear Filters /);
   assert.deepEqual(server.asked, ["/proxy/drive/api/v2/iscsi/ext/s3/status"]);
   await press(renderer, "Home");
   assert.equal(page(renderer), "files of Drive");
-  assert.deepEqual(menu(renderer), ["Dashboard", "[Home]", "S3", "BackupTasks", "UserMgmt", "Settings"]);
+  assert.deepEqual(menu(renderer), ["Dashboard", "[Home]", "S3", "Secrets", "BackupTasks", "UserMgmt", "Settings"]);
   assert.deepEqual({ kind: state.files[FILE].kind, on: state.files[FILE].on, error: state.files[FILE].error }, { kind: "override", on: true, error: "" });
   assert.equal(state.files[FILE].hits >= 1, true);
 });
@@ -31,7 +31,7 @@ test("a page loaded at the address of the S3 page, or under it, shows the S3 pag
   assert.equal(router.pathname, "/s3");
   const under = await open("/s3/photos/2026", STOCK);
   assert.match(page(under), /Create Bucket .* S3 Server .* Stopped .* Clear Filters /);
-  assert.deepEqual(menu(under), ["Dashboard", "Home", "[S3]", "BackupTasks", "UserMgmt", "Settings"]);
+  assert.deepEqual(menu(under), ["Dashboard", "Home", "[S3]", "Secrets", "BackupTasks", "UserMgmt", "Settings"]);
 });
 
 test("an address that is neither a page of Drive nor a page of the kit: Drive leaves for its dashboard as before", async () => {
@@ -63,7 +63,7 @@ test("a page of the kit that fails to draw leaves the menu and the layout of Dri
   flags.emptyPageFails = true;
   const renderer = await open("/s3", STOCK);
   assert.equal(page(renderer), "");
-  assert.deepEqual(menu(renderer), ["Dashboard", "Home", "[S3]", "BackupTasks", "UserMgmt", "Settings"]);
+  assert.deepEqual(menu(renderer), ["Dashboard", "Home", "[S3]", "Secrets", "BackupTasks", "UserMgmt", "Settings"]);
   assert.deepEqual({ on: state.files[FILES.page].on, error: state.files[FILES.page].error }, { on: true, error: "page not drawn: no page" });
   assert.equal(state.files[FILE].error, "");
 });
@@ -74,4 +74,15 @@ test("a Drive whose router is not found shows no page of the kit, and keeps the 
   assert.deepEqual(menu(await open("/dashboard", STOCK)), ["[Dashboard]", "Home", "BackupTasks", "UserMgmt", "Settings"]);
   assert.deepEqual((await draw(fileServices())).slice(3, 5), ["kit:S3 | Running", "kit:iSCSI | 1 Host Connected"]);
   assert.equal(state.files[FILES.rows].on, true);
+});
+
+test("the Secrets entry opens the Secrets page in the layout of Drive", async () => {
+  const { vault, running, text } = require("../../pages/secrets/secrets-stand-ins.js");
+  globalThis.addEventListener = () => {};
+  globalThis.removeEventListener = () => {};
+  load({ nas: vault(running()) });
+  const renderer = await open("/dashboard", STOCK);
+  await press(renderer, "Secrets");
+  assert.equal(router.pathname, "/secrets");
+  assert.match(text(renderer.root.findByType("article")), /Vault Running/);
 });
