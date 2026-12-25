@@ -1,9 +1,11 @@
 #!/bin/bash
 # Install and start the optional S3 server of the NAS: one systemd unit that serves a UniFi Drive shared drive
-# over S3 and HTTPS, with the rclone Ubiquiti ships. Each top-level folder of the shared drive is a bucket.
+# over S3 and HTTPS, with the rclone Ubiquiti ships. The buckets are the folders of the folder "buckets", at the
+# root of the shared drive: nothing else of the shared drive is served.
 # Usage: bash /persistent/unas-iscsi/s3-install.sh
 # Requires the files copied by deploy.sh, the S3 settings of settings.env, and the shared drive created in Drive.
-# The first run creates the certificate and one key pair. A later run keeps them, and restarts the server.
+# The first run creates the folder of the buckets, the certificate and one key pair. A later run keeps them, and
+# restarts the server.
 # Nothing is changed before every check has passed. Safe to run again, for example after a firmware update.
 set -euo pipefail
 
@@ -18,6 +20,8 @@ AUTH=$S3DIR/auth.env
 RCLONE=/usr/sbin/rclone
 # The user UniFi Drive runs as: the objects must stay readable and writable by Drive and by SMB.
 SERVICE_USER=unifi-drive
+# Folder at the root of the shared drive that holds the buckets.
+BUCKETS_FOLDER=buckets
 CERT_DAYS=3650
 # Seconds given to the server to answer after its start.
 START_TIMEOUT=20
@@ -27,6 +31,7 @@ S3_PORT=
 S3_HOSTS=
 DRIVE_VOLUME=
 DATA=
+BUCKETS=
 SAN=
 FIRST_HOST=
 
@@ -90,6 +95,7 @@ check_settings() {
     check_hosts
     DRIVE_VOLUME=/volume/$POOL_UUID
     DATA=$DRIVE_VOLUME/.srv/.unifi-drive/$S3_SHARE/.data
+    BUCKETS=$DATA/$BUCKETS_FOLDER
 }
 
 # Stop when another program already listens on the S3 port. Our own server, on a later run, is not in the way.
@@ -100,6 +106,15 @@ check_port_free() {
     main_pid=$(systemctl show -p MainPID --value "$UNIT")
     [[ "$main_pid" != 0 && "$listener" == *"pid=$main_pid,"* ]] \
         || fail "port $S3_PORT is already used by another program (see: ss -ltnp); choose another S3_PORT in $SETTINGS"
+}
+
+# Check the folder of the buckets when it already exists: a real folder, that the Drive user can write to.
+# A missing folder is created later, once every check has passed.
+check_buckets_folder() {
+    [ -e "$BUCKETS" ] || [ -L "$BUCKETS" ] || return 0
+    [ -d "$BUCKETS" ] && [ ! -L "$BUCKETS" ] \
+        || fail "$BUCKETS exists and is not a folder; the S3 server keeps its buckets in the folder '$BUCKETS_FOLDER' of the shared drive: rename that file in UniFi Drive"
+    runuser -u "$SERVICE_USER" -- test -w "$BUCKETS" || fail "the user $SERVICE_USER cannot write to $BUCKETS; this layout is not supported"
 }
 
 # Check what the server needs on this NAS: rclone, the Drive user, the Drive volume and the shared drive.
@@ -117,6 +132,7 @@ check_system() {
     mountpoint -q "$DRIVE_VOLUME" || fail "Drive volume $DRIVE_VOLUME is not mounted; check POOL_UUID, or fix the NAS storage first"
     [ -d "$DATA" ] || fail "no shared drive named '$S3_SHARE' in the pool ($DATA not found); create it in UniFi Drive, or fix S3_SHARE in $SETTINGS"
     runuser -u "$SERVICE_USER" -- test -w "$DATA" || fail "the user $SERVICE_USER cannot write to $DATA; this layout is not supported"
+    check_buckets_folder
     check_port_free
 }
 
@@ -176,9 +192,17 @@ create_key_pair() {
     log "key pair created, readable by root only: $AUTH"
 }
 
+# Create the folder of the buckets as the Drive user, with the mode Drive and SMB give to a folder.
+create_buckets_folder() {
+    runuser -u "$SERVICE_USER" -- mkdir -m 0770 "$BUCKETS" \
+        || fail "the user $SERVICE_USER could not create $BUCKETS; create the folder '$BUCKETS_FOLDER' at the root of the shared drive '$S3_SHARE' in UniFi Drive, then run this script again"
+    log "folder of the buckets created: $BUCKETS"
+}
+
 # Write the unit from its template, with the settings of this NAS.
 install_unit() {
-    sed -e "s/@POOL_UUID@/$POOL_UUID/g" -e "s/@S3_SHARE@/$S3_SHARE/g" -e "s/@S3_PORT@/$S3_PORT/g" "$BASE/units/$UNIT" \
+    sed -e "s/@POOL_UUID@/$POOL_UUID/g" -e "s/@S3_SHARE@/$S3_SHARE/g" -e "s/@S3_PORT@/$S3_PORT/g" \
+        -e "s/@S3_FOLDER@/$BUCKETS_FOLDER/g" "$BASE/units/$UNIT" \
         | install -m 0644 /dev/stdin "$UNITDIR/$UNIT"
 }
 
@@ -201,6 +225,7 @@ main() {
     check_system
     check_credentials
 
+    [ -d "$BUCKETS" ] || create_buckets_folder
     # Every file created below is reserved to root.
     umask 077
     install -d -m 0700 "$S3DIR"
@@ -211,7 +236,7 @@ main() {
     systemctl enable "$UNIT"
     systemctl restart "$UNIT"
     wait_for_server
-    log "S3 server started on port $S3_PORT (HTTPS), buckets in the shared drive '$S3_SHARE'"
+    log "S3 server started on port $S3_PORT (HTTPS), buckets in the folder '$BUCKETS_FOLDER' of the shared drive '$S3_SHARE'"
     log "give the clients the certificate $CERT and one key pair of $AUTH"
 }
 

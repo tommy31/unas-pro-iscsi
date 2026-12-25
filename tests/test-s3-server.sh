@@ -19,7 +19,9 @@ UNITDIR=/etc/systemd/system
 DROPIN=$UNITDIR/$UNIT.d/test-memory.conf
 VOLUME=/volume/$UUID
 SHARES=$VOLUME/.srv/.unifi-drive
-DATA=$SHARES/s3/.data
+SHARE=$SHARES/s3/.data
+# The folder of the buckets, that s3-install.sh creates at the root of the shared drive.
+DATA=$SHARE/buckets
 PORT=9000
 ENDPOINT=https://unas.test:$PORT
 # Size of the object sent in parts, and the memory limit that must stop a server holding it in memory.
@@ -74,7 +76,7 @@ prepare_nas() {
     mkdir -p /pool "$VOLUME" && mount --bind /pool "$VOLUME" || return 1
     install -d -o 988 -g 988 -m 0755 "$VOLUME/.srv" "$SHARES" || return 1
     install -d -o 988 -g 988 -m 0750 "$SHARES/s3" "$SHARES/other" || return 1
-    install -d -o 988 -g 988 -m 0770 "$DATA" "$SHARES/other/.data" || return 1
+    install -d -o 988 -g 988 -m 0770 "$SHARE" "$SHARES/other/.data" || return 1
     install -d -m 0700 "$BASE" && cp -R "$NAS/s3-install.sh" "$NAS/s3-uninstall.sh" "$NAS/units" "$BASE/" || return 1
     printf 'POOL_UUID=%s\nS3_SHARE=s3\nS3_PORT=%s\nS3_HOSTS=127.0.0.1,unas.test\n' "$UUID" "$PORT" > "$BASE/settings.env" || return 1
     echo "127.0.0.1 unas.test" >> /etc/hosts
@@ -205,7 +207,9 @@ run() {
     check "secret not printed by the install script" test "$(grep -c "$secret" /var/tmp/install.out)" = 0
     check "listens on every address" test -n "$(ss -Hltn "sport = :$PORT" | grep -E '(\*|\[::\]):'"$PORT")"
     check "server sees the certificate, not the directory reserved to root" as_server test -r "/run/credentials/$UNIT/tls.crt" -a ! -r "$S3DIR/auth.env"
-    check "server can write to the shared drive" as_server touch "$DATA/write-check"
+    check "folder of the buckets created at the root of the shared drive, as Drive creates a folder" owned_as "$DATA" "988:988 770"
+    check "server can write to the folder of the buckets" as_server touch "$DATA/write-check"
+    check "server cannot write to the rest of the shared drive" test "$(as_server touch "$SHARE/write-check"; echo $?)" != 0
     check "server cannot write to another shared drive" test "$(as_server touch "$SHARES/other/.data/write-check"; echo $?)" != 0
     as_server unlink "$DATA/write-check"
 
@@ -221,7 +225,7 @@ run() {
 
     echo "== key pairs"
     check "right key pair: bucket created" quiet s3 s3 mb s3://backups
-    check "bucket is a top-level folder of the shared drive, as Drive creates them" owned_as "$DATA/backups" "988:988 770"
+    check "bucket is a folder of the folder of the buckets, as Drive creates them" owned_as "$DATA/backups" "988:988 770"
     check "wrong secret refused" refused_with SignatureDoesNotMatch env AWS_SECRET_ACCESS_KEY="$(openssl rand -hex 20)" aws --endpoint-url "$ENDPOINT" s3 ls
     check "unknown key refused" refused_with InvalidAccessKeyId env AWS_ACCESS_KEY_ID=UNKNOWNKEY0000000000 aws --endpoint-url "$ENDPOINT" s3 ls
     check "unsigned request refused" refused_with UnsupportedAlgorithm aws --endpoint-url "$ENDPOINT" --no-sign-request s3 ls
@@ -247,8 +251,10 @@ run() {
     install -d -o 977 -g 988 -m 0770 "$DATA/from-smb"
     install -o 977 -g 988 -m 0660 /var/tmp/hello.txt "$DATA/from-smb/note.txt"
     install -o 977 -g 988 -m 0660 /var/tmp/hello.txt "$DATA/root-file.txt"
+    install -d -o 977 -g 988 -m 0770 "$SHARE/photos"
+    install -o 977 -g 988 -m 0660 /var/tmp/hello.txt "$SHARE/photos/picture.txt"
     check "file visible as an object within ten seconds" listed_within_ten_seconds from-smb note.txt
-    check "its folder is a bucket, a file at the top is not" test "$(s3 s3api list-buckets --query 'Buckets[].Name' --output text | tr '\t' '\n' | sort | tr '\n' ' ')" = "backups from-smb "
+    check "its folder is a bucket; a file beside the buckets and a folder of the shared drive outside them are not" test "$(s3 s3api list-buckets --query 'Buckets[].Name' --output text | tr '\t' '\n' | sort | tr '\n' ' ')" = "backups from-smb "
     check "object readable" test "$(s3 s3 cp s3://from-smb/note.txt - 2>/dev/null)" = "hello from S3"
     check "object deletable" s3 s3 rm s3://from-smb/note.txt --only-show-errors
     check "file gone from the shared drive" test ! -e "$DATA/from-smb/note.txt"
@@ -318,11 +324,11 @@ run() {
     systemctl stop "$UNIT"
     check "a stop is not recorded as a failure" test "$(systemctl is-failed "$UNIT")" = inactive
     umount "$VOLUME"
-    install -d -o 988 -g 988 -m 0770 "$VOLUME/.srv" "$SHARES" "$SHARES/s3" "$DATA"
+    install -d -o 988 -g 988 -m 0770 "$VOLUME/.srv" "$SHARES" "$SHARES/s3" "$SHARE" "$DATA"
     check "service refuses to start" test "$(systemctl start "$UNIT" 2>/dev/null; echo $?)" != 0
     check "port closed" port_closed
     check "nothing written under the bare directory" test -z "$(ls -A "$DATA")"
-    rmdir "$DATA" "$SHARES/s3" "$SHARES" "$VOLUME/.srv" && mount --bind /pool "$VOLUME"
+    rmdir "$DATA" "$SHARE" "$SHARES/s3" "$SHARES" "$VOLUME/.srv" && mount --bind /pool "$VOLUME"
     check "service back with the Drive volume" restarts_and_answers
 
     echo "== shared drive deleted in Drive"
@@ -331,6 +337,13 @@ run() {
     check "shared drive not created again by the server" test ! -e "$SHARES/s3"
     mv "$SHARES/s3.deleted" "$SHARES/s3"
     check "service back with the shared drive" restarts_and_answers
+
+    echo "== folder of the buckets deleted in Drive"
+    systemctl stop "$UNIT" && mv "$DATA" "$SHARE/buckets.deleted"
+    check "service refuses to start" test "$(systemctl start "$UNIT" 2>/dev/null; echo $?)" != 0
+    check "folder not created again by the server" test ! -e "$DATA"
+    mv "$SHARE/buckets.deleted" "$DATA"
+    check "service back with the folder of the buckets" restarts_and_answers
 
     echo "== s3-uninstall.sh"
     check "exit status 0" quiet bash "$BASE/s3-uninstall.sh"
