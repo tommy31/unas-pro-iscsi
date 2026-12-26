@@ -22,6 +22,7 @@ Drive is a React application. The kit does not edit its page: it changes what Dr
 | iSCSI, dialog "Remove LUN" | `platform/ui/drive/iscsi/RemoveLunDialog.js` | a warning about the snapshots |
 | iSCSI, editor of a Host Group | `platform/ui/drive/iscsi/HostGroupEditor.js` | CHAP |
 | `/drive/s3` | `platform/ui/pages/s3/` | the S3 page |
+| `/drive/lun-backups` | `platform/ui/pages/backup/` | the page of the backup tasks of the LUNs |
 
 ## How to change it
 

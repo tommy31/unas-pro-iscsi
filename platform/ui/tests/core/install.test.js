@@ -10,6 +10,12 @@ const { React, jsxRuntime, ORIGINAL, MODULES, KIT, without, fileServices, nas, d
 test("the state has one line for each file of pages/ and drive/, in the order of the build", () => {
   const { state } = load();
   assert.deepEqual(Object.entries(state.files).map(([id, file]) => id + " " + file.kind + " " + file.on), [
+    "pages/backup/BackupBrowser piece true",
+    "pages/backup/BackupIcon piece true",
+    "pages/backup/BackupPage page true",
+    "pages/backup/BackupTexts piece true",
+    "pages/backup/TaskDetails piece true",
+    "pages/backup/TaskEditor piece true",
     "pages/s3/BucketBrowser piece true",
     "pages/s3/BucketDetails piece true",
     "pages/s3/BucketIcon piece true",
@@ -80,7 +86,7 @@ test("a Drive that never runs leaves React as it is", () => {
   const { state, errors } = load({ chunks: null });
   assert.deepEqual({ installed: state.installed, waiting: state.waiting, error: state.error }, { installed: false, waiting: true, error: "" });
   assert.equal(React.createElement, ORIGINAL.createElement);
-  assert.deepEqual(Object.values(state.files).map((file) => file.on), new Array(47).fill(false));
+  assert.deepEqual(Object.values(state.files).map((file) => file.on), new Array(53).fill(false));
   assert.deepEqual(errors, []);
 });
 

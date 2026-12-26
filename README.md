@@ -10,7 +10,7 @@ Status: experimental. Supported hardware and versions: [Compatibility](docs/inst
 
 | Feature | What you get | Installed | Guide |
 |---|---|---|---|
-| iSCSI | LUNs and Host Groups managed from the iSCSI screens of Drive, with CHAP, scheduled snapshots and figures on the dashboard | always | [features/iscsi](features/iscsi/README.md) |
+| iSCSI | LUNs and Host Groups managed from the iSCSI screens of Drive, with CHAP, scheduled snapshots, backup tasks to a shared drive and figures on the dashboard | always | [features/iscsi](features/iscsi/README.md) |
 | S3 | a Drive shared drive served over S3 and HTTPS, and an S3 page in Drive | on request | [features/s3](features/s3/README.md) |
 | Kubernetes | one LUN per PersistentVolume, through a CSI driver and its Helm chart | on request | [features/kubernetes](features/kubernetes/README.md) |
 | Secrets | a key/value vault (OpenBao) with a Secrets page in Drive, readable from Kubernetes. Prototype | on request | [features/secrets](features/secrets/README.md) |

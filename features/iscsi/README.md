@@ -39,6 +39,14 @@ Record Size and Compression are ZFS settings: they are ignored.
 
 ![The panel of a LUN in Drive, with the cards "Snapshots" and "Snapshot List" under "Remove LUN"](../../docs/images/drive-iscsi-lun-snapshots.png)
 
+**Backup.** The menu of Drive has one more entry, "LUN Backup", under its own "Backup". Its page lists the backup tasks, as the Backup page of Drive lists its own:
+
+- "Create Backup Task" takes a name, a LUN, a shared drive and a folder in it, a schedule (off, every hour, day or week, on the clock of the NAS) and the number of copies to keep.
+- A task copies the LUN, as it is when the task runs, to `<folder>/<LUN name>/<date>.img` in the shared drive. The LUN stays in use during the copy.
+- Open a task for its state, "Run Now", "Edit", its copies and "Delete Task", which keeps the copies.
+- "Restore", on a copy, makes a new LUN of it, mapped to no Host Group. The page tells how far the restore is.
+- To take the copies out of the NAS, add the folder to a backup task of Drive ("Backup" in the menu).
+
 **Dashboard.** The dashboard of Drive shows the hosts connected out of those expected, the iSCSI read and write throughput of the last hour, day or week (`1H`, `1D`, `1W`, as the card "Disk Throughput" of Drive; one point is the mean over 30 seconds, 10 minutes or 1 hour), and the space of the LUNs and of their snapshots.
 
 ![The dashboard of Drive: the line "iSCSI Hosts", the card "iSCSI Throughput" with its ranges, the lines "S3" and "iSCSI" of "File Services"](../../docs/images/drive-dashboard-iscsi.png)
