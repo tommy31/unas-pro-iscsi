@@ -16,7 +16,7 @@ function bucketIcons(renderer) {
 test("the menu gets the S3 and Secrets entries after the iSCSI entry, with an icon that has the classes and the size Drive gives its own", async () => {
   const { state, errors } = load();
   const renderer = await open("/dashboard", WITH_ISCSI);
-  assert.deepEqual(menu(renderer), ["[Dashboard]", "Home", "Iscsi", "S3", "Secrets", "BackupTasks", "UserMgmt", "Settings"]);
+  assert.deepEqual(menu(renderer), ["[Dashboard]", "Home", "Iscsi", "S3", "Secrets", "BackupTasks", "LUN Backup", "UserMgmt", "Settings"]);
   const [icon] = bucketIcons(renderer);
   assert.deepEqual({ className: icon.props.className, width: icon.props.width, viewBox: icon.props.viewBox }, { className: "icon icon-twoTone", width: 24, viewBox: "0 0 24 24" });
   assert.deepEqual(icon.findAllByType("path").map((shape) => shape.props.className), ["", "twoTone"]);
@@ -29,19 +29,19 @@ test("the menu gets the S3 and Secrets entries after the iSCSI entry, with an ic
 
 test("without the iSCSI entry the S3 and Secrets entries follow the files", async () => {
   load();
-  assert.deepEqual(menu(await open("/home", STOCK)), ["Dashboard", "[Home]", "S3", "Secrets", "BackupTasks", "UserMgmt", "Settings"]);
+  assert.deepEqual(menu(await open("/home", STOCK)), ["Dashboard", "[Home]", "S3", "Secrets", "BackupTasks", "LUN Backup", "UserMgmt", "Settings"]);
 });
 
 test("a Drive written with the jsx functions gets the S3 and Secrets entries too", async () => {
   load();
-  assert.deepEqual(menu(await open("/home", STOCK, DriveWithJsx)), ["Dashboard", "[Home]", "S3", "Secrets", "BackupTasks", "UserMgmt", "Settings"]);
+  assert.deepEqual(menu(await open("/home", STOCK, DriveWithJsx)), ["Dashboard", "[Home]", "S3", "Secrets", "BackupTasks", "LUN Backup", "UserMgmt", "Settings"]);
 });
 
 test("Drive keeps a list while its entries do not change, and so does the kit", () => {
   load();
   const first = React.createElement(SideNav, { items: STOCK }).props.items;
   assert.equal(React.createElement(SideNav, { items: STOCK }).props.items, first);
-  assert.equal(first.length, STOCK.length + 2);
+  assert.equal(first.length, STOCK.length + 3);
   assert.equal(STOCK.length, 5);
 });
 
@@ -56,7 +56,7 @@ test("entries of the UniFi OS portal, with icons of their own, stay in the menu 
   const { state } = load();
   const PortalIcon = (props) => ORIGINAL.createElement("i", { "data-icon": props.iconName });
   const renderer = await open("/home", STOCK.concat([portalEntry("/network", PortalIcon), portalEntry("/admins", "em")]));
-  assert.deepEqual(menu(renderer), ["Dashboard", "[Home]", "S3", "Secrets", "BackupTasks", "UserMgmt", "Settings", "/network", "/admins"]);
+  assert.deepEqual(menu(renderer), ["Dashboard", "[Home]", "S3", "Secrets", "BackupTasks", "LUN Backup", "UserMgmt", "Settings", "/network", "/admins"]);
   assert.deepEqual({ on: state.files[FILE].on, error: state.files[FILE].error }, { on: true, error: "" });
 });
 
@@ -97,7 +97,7 @@ test("an icon of Drive that returns no drawing: the S3 and Secrets entries and t
   const { state } = load();
   const odd = STOCK.map((item) => (item.id === "Home" ? entry("Home", "/home", undefined, () => null) : item));
   const renderer = await open("/s3", odd);
-  assert.deepEqual(menu(renderer), ["Dashboard", "Home", "[S3]", "Secrets", "BackupTasks", "UserMgmt", "Settings"]);
+  assert.deepEqual(menu(renderer), ["Dashboard", "Home", "[S3]", "Secrets", "BackupTasks", "LUN Backup", "UserMgmt", "Settings"]);
   assert.equal(bucketIcons(renderer).length, 0);
   assert.match(page(renderer), /Create Bucket .* S3 Server .* Not Installed .* Clear Filters /);
   assert.deepEqual({ on: state.files[FILE].on, error: state.files[FILE].error }, { on: true, error: "icon not drawn: an icon of Drive did not return its drawing" });
@@ -113,7 +113,7 @@ test("the S3 icon follows the icon of the entry it comes after, when Drive chang
     renderer.update(ORIGINAL.createElement(Router, { at: "/home" }, ORIGINAL.createElement(Drive, { items: WITH_ISCSI })));
   });
   await settle();
-  assert.deepEqual(menu(renderer), ["Dashboard", "[Home]", "Iscsi", "S3", "Secrets", "BackupTasks", "UserMgmt", "Settings"]);
+  assert.deepEqual(menu(renderer), ["Dashboard", "[Home]", "Iscsi", "S3", "Secrets", "BackupTasks", "LUN Backup", "UserMgmt", "Settings"]);
   assert.deepEqual(bucketIcons(renderer).map((icon) => icon.props.className), ["icon icon-twoTone"]);
 });
 
@@ -125,6 +125,6 @@ test("without the file that shows the pages, the menu gets no entry: an entry al
 
 test("the Secrets entry follows the S3 entry after the iSCSI entry, and after Home where Drive has no iSCSI entry", async () => {
   load();
-  assert.deepEqual(menu(await open("/dashboard", WITH_ISCSI)), ["[Dashboard]", "Home", "Iscsi", "S3", "Secrets", "BackupTasks", "UserMgmt", "Settings"]);
-  assert.deepEqual(menu(await open("/dashboard", STOCK)), ["[Dashboard]", "Home", "S3", "Secrets", "BackupTasks", "UserMgmt", "Settings"]);
+  assert.deepEqual(menu(await open("/dashboard", WITH_ISCSI)), ["[Dashboard]", "Home", "Iscsi", "S3", "Secrets", "BackupTasks", "LUN Backup", "UserMgmt", "Settings"]);
+  assert.deepEqual(menu(await open("/dashboard", STOCK)), ["[Dashboard]", "Home", "S3", "Secrets", "BackupTasks", "LUN Backup", "UserMgmt", "Settings"]);
 });

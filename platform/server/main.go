@@ -20,6 +20,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"syscall"
@@ -134,6 +135,16 @@ type settings struct {
 	s3Settings string
 	s3Dir      string
 	throughput string
+	sharesDir  string
+}
+
+// sharedDrives returns the directory that holds the Drive shared drives:
+// the one the options name, else the one Drive keeps in the pool.
+func (s settings) sharedDrives() string {
+	if s.sharesDir != "" {
+		return s.sharesDir
+	}
+	return filepath.Join("/volume", s.poolID, ".srv", ".unifi-drive")
 }
 
 // pythonPath is the interpreter of the rtslib helper on the NAS.
@@ -236,7 +247,10 @@ func run(ctx context.Context, s settings) error {
 		}
 	}
 	work, stopWork := context.WithCancel(ctx)
-	scheduler, sampler := make(chan struct{}), make(chan struct{})
+	scheduler, sampler, copier := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	if wr != nil {
+		wr.backups = &backups{wr: wr, sharesDir: s.sharedDrives(), ctx: work, copy: sparseCopy}
+	}
 	go func() {
 		defer close(scheduler)
 		if wr != nil {
@@ -244,14 +258,23 @@ func run(ctx context.Context, s settings) error {
 		}
 	}()
 	go func() {
+		defer close(copier)
+		if wr != nil && wr.backups != nil {
+			wr.backups.runDue(work, scheduleTick)
+			wr.backups.jobs.Wait()
+		}
+	}()
+	go func() {
 		defer close(sampler)
 		read.metrics.run(work, sampleEvery, spaceEvery)
 	}()
-	// A scheduled snapshot in progress ends before the service does.
+	// A scheduled snapshot in progress ends before the service does, and a
+	// backup in progress is cancelled and removes its incomplete copy.
 	defer func() {
 		stopWork()
 		<-scheduler
 		<-sampler
+		<-copier
 	}()
 	servers := []*http.Server{newServer(s.addr, read, wr)}
 	if s.csiAddr != "" {
@@ -303,6 +326,7 @@ func main() {
 	flag.StringVar(&s.csiIQNBase, "csi-iqn-base", "iqn.2026-12.lan.unas", "IQN prefix of the targets of the Kubernetes volumes")
 	flag.StringVar(&s.s3Settings, "s3-settings", "/persistent/unas-kit/settings.env", "settings file that names the shared drive, the port and the hosts of the S3 server")
 	flag.StringVar(&s.s3Dir, "s3-dir", "/persistent/unas-kit/s3", "directory where s3-install.sh keeps the certificate and the key pairs of the S3 server")
+	flag.StringVar(&s.sharesDir, "shares-dir", "", "directory that holds the Drive shared drives, where the backup tasks copy the LUNs; empty names the one of the pool of -pool-id")
 	flag.StringVar(&s.throughput, "throughput-file", "", "file that keeps the iSCSI throughput of the last week across a restart; empty keeps it in memory only")
 	flag.Parse()
 

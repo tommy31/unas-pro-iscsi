@@ -39,6 +39,22 @@ Record Size and Compression are ZFS settings: they are ignored.
 
 ![The panel of a LUN in Drive, with the cards "Snapshots" and "Snapshot List" under "Remove LUN"](../../docs/images/drive-iscsi-lun-snapshots.png)
 
+**Backup.** The menu of Drive has one more entry, "LUN Backup", under its own "Backup". Its page lists the backup tasks, as the Backup page of Drive lists its own:
+
+- "Create Backup Task" opens a screen of three columns, laid out as the one of the Backup page of Drive: the name and the type with its schedule (the box "Schedule", then hourly, daily or weekly, on the clock of the NAS), the LUN to copy, and the destination, chosen in a tree of the shared drives and their folders, with the number of copies to keep. "Off-Site Backup" and "Protected Cloud Backup" are pale: a LUN is only copied to this NAS. The tree lists the folders named with letters, digits, ".", "_" or "-", down to 4 levels; a shared drive itself can be the destination.
+- A task copies the LUN, as it is when the task runs, to `<folder>/<LUN name>/<date>.img` in the shared drive. The LUN stays in use during the copy.
+- Every run adds one dated file to the directory of the LUN. Two tasks that copy the same LUN to the same folder share that directory, and each deletes the oldest copies beyond its own number to keep, whichever task made them: give them different folders.
+- Open a task for its state, "Run Now", "Edit", its copies and "Delete Task", which keeps the copies.
+- "Delete", on a copy, deletes it from the shared drive after a confirmation. It is refused while a backup or a restore runs.
+- "Restore", on a copy, makes a new LUN of it, mapped to no Host Group. The page tells how far the restore is.
+- "Restore from Folder" lists the copies of any folder of a shared drive, chosen in the tree, whether a task names it or not: for a copy brought back to the NAS, or kept after its task was deleted. A copy is a file `<folder>/<LUN name>/<date>.img`, as a task writes it.
+- A copy holds the LUN alone: its snapshots stay with the LUN they were taken of, and the LUN made of a copy starts with none. A LUN is not put back in place from a copy; for that, revert it to a snapshot.
+- To take the copies out of the NAS, add the folder to a backup task of Drive ("Backup" in the menu).
+
+![The page "LUN Backup" in Drive, at /drive/lun-backups: the backup tasks of five LUNs, with the group "Status" on the left](../../docs/images/drive-lun-backups.png)
+
+![The side panel of a backup task: its LUN, destination and schedule, "Run Now" and "Edit", its copies with "Restore", and "Delete Task"](../../docs/images/drive-lun-backup-task.png)
+
 **Dashboard.** The dashboard of Drive shows the hosts connected out of those expected, the iSCSI read and write throughput of the last hour, day or week (`1H`, `1D`, `1W`, as the card "Disk Throughput" of Drive; one point is the mean over 30 seconds, 10 minutes or 1 hour), and the space of the LUNs and of their snapshots.
 
 ![The dashboard of Drive: the line "iSCSI Hosts", the card "iSCSI Throughput" with its ranges, the lines "S3" and "iSCSI" of "File Services"](../../docs/images/drive-dashboard-iscsi.png)
@@ -63,6 +79,9 @@ Data:
 - A restored LUN keeps the file system identifier (UUID) of the original. Do not mount both on the same host without changing it.
 - Deleting a LUN erases its image file, with no recycle bin. Its snapshots and its snapshot schedule are deleted with it: restore a snapshot as a new LUN first to keep its data.
 - Thin LUNs and snapshots share the pool with Drive and can fill it. A snapshot is refused when the free space is lower than the data it shares, but nothing is reserved.
+- A backup task copies a LUN, as it is when the task runs, to a folder of a Drive shared drive: `<folder>/<LUN name>/<date>.img`, a raw image that any Linux host mounts, with a `.json` file that describes it. The copy is a full one: it takes the space the LUN uses, and stays on the same pool until Drive, or you, copy the folder elsewhere. The oldest copies beyond those the task keeps are deleted.
+- A copy is restored as a new LUN, with a new identifier: a host sees a different disk, and a Kubernetes volume does not follow. An image alone, without its `.json` file, is restored too, with the write cache off. A copy that is a link is refused.
+- The service writes in the shared drives as a member of the group of Drive. One copy runs at a time; a copy that is cancelled, or cut by a restart, leaves no file.
 - A LUN with snapshots fragments: each block it shares is written elsewhere at its first overwrite.
 
 Limits:
@@ -89,6 +108,15 @@ API, under `/proxy/drive/api/v2/iscsi/`. Every call needs the UniFi OS session; 
 | `ext/luns/{id}/snapshots/{snapshot}/revert` | `POST` | none; answers `{"kept"}`, the snapshot of what the LUN held |
 | `ext/luns/{id}/snapshot-schedule` | `GET`, `PATCH` | `{"enabled", "frequency", "weekday", "hour", "minute", "keep"}` |
 | `ext/luns/{id}/snapshot-usage` | `GET` | |
+| `ext/backup-destinations` | `GET` | the Drive shared drives a backup task can copy to |
+| `ext/backup-folders?share=&folder=` | `GET` | the folders directly inside a folder of a shared drive (the drive itself when `folder` is empty) that a backup task can copy to |
+| `ext/backup-tasks` | `GET`, `POST` | `{"name", "lunId", "share", "folder", "enabled", "frequency", "weekday", "hour", "minute", "keep"}` |
+| `ext/backup-tasks/{id}` | `PATCH` (the whole task again), `DELETE` (the copies stay) | as above |
+| `ext/backup-tasks/{id}/run`, `ext/backup-tasks/{id}/cancel` | `POST` | none; `run` answers at once, the list tells the progress and the result |
+| `ext/backup-copies?share=&folder=` | `GET` | the copies found in a folder of a shared drive, with or without a task |
+| `ext/backup-copies/restore` | `POST` | `{"share", "folder", "lun", "copy", "name", "hostGroupIds"}`: a new LUN made of a copy; answers at once, the list of the tasks tells the progress and the result |
+| `ext/backup-copies/restore/cancel` | `POST` | none |
+| `ext/backup-copies/delete` | `POST` | deletes one copy and what describes it: `{"share", "folder", "lun", "copy"}` |
 | `ext/metrics?range=1h\|1d\|1w` | `GET` | `range` chooses the throughput and defaults to `1h` |
 
 Tests, in disposable containers, from the root of the repository:

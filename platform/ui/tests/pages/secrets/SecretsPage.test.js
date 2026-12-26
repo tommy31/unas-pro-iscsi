@@ -24,10 +24,10 @@ function asked(server) {
 
 test("the menu holds Secrets after S3, and its address opens the page", async () => {
   const { renderer } = await openSecrets("/dashboard");
-  assert.deepEqual(menu(renderer), ["[Dashboard]", "Home", "S3", "Secrets", "BackupTasks", "UserMgmt", "Settings"]);
+  assert.deepEqual(menu(renderer), ["[Dashboard]", "Home", "S3", "Secrets", "BackupTasks", "LUN Backup", "UserMgmt", "Settings"]);
   await pressMenu(renderer, "Secrets");
   assert.equal(router.pathname, "/secrets");
-  assert.deepEqual(menu(renderer), ["Dashboard", "Home", "S3", "[Secrets]", "BackupTasks", "UserMgmt", "Settings"]);
+  assert.deepEqual(menu(renderer), ["Dashboard", "Home", "S3", "[Secrets]", "BackupTasks", "LUN Backup", "UserMgmt", "Settings"]);
 });
 
 test("a running vault shows its state and version, then the flat list of its secrets, with no folder and no panel", async () => {
