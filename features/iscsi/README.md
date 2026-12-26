@@ -33,6 +33,7 @@ Record Size and Compression are ZFS settings: they are ignored.
 
 - "Take Snapshot" keeps the state of the LUN at that instant. No data is copied: it is immediate and takes no space at first.
 - "Restore" creates a new LUN from a snapshot. The original is not touched.
+- "Revert" gives the LUN itself the data of a snapshot. The LUN keeps its identifier, its Host Groups, its snapshots and its schedule: a host finds the same disk, and a Kubernetes volume keeps its claim. Unmount the LUN and disconnect it on every host first, or stop the pods of a Kubernetes volume, and reconnect only once the revert is done: the revert is refused while a host is connected. What the LUN held is kept as a new snapshot, so a revert can be undone by another one.
 - "Schedule" takes one every hour, day or week, on the clock of the NAS, and keeps the last 1 to 100. A snapshot taken by hand is never deleted by a schedule.
 - "Space Used" is what deleting the snapshots of the LUN would free.
 
@@ -58,6 +59,7 @@ Data:
 
 - A snapshot is not a backup. It stays on the same volume as its LUN: it protects from a mistake, not from the loss of the pool or of the NAS.
 - A snapshot holds what the disk held at that instant, as after a power cut. Flush an application that keeps data in memory before taking one.
+- A revert is refused while a host is connected to a Host Group of the LUN, even for another LUN of that group: a host that still has the LUN mounted would write what it remembers of the old data over the snapshot. The kit disconnects no host and closes no Host Group: keeping the hosts away until the revert is done is yours to do.
 - A restored LUN keeps the file system identifier (UUID) of the original. Do not mount both on the same host without changing it.
 - Deleting a LUN erases its image file, with no recycle bin. Its snapshots and its snapshot schedule are deleted with it: restore a snapshot as a new LUN first to keep its data.
 - Thin LUNs and snapshots share the pool with Drive and can fill it. A snapshot is refused when the free space is lower than the data it shares, but nothing is reserved.
@@ -65,7 +67,7 @@ Data:
 
 Limits:
 
-- The name, size, provisioning type and Sync of a LUN are fixed when it is created. A LUN cannot be returned to a snapshot in place.
+- The name, size, provisioning type and Sync of a LUN are fixed when it is created.
 - One btrfs pool. Pool operations in Drive (eject, RAID change) while iSCSI runs are not supported.
 - One schedule per LUN. A scheduled snapshot that fails is tried again at the next instant of the schedule only.
 - After an update of Drive, the iSCSI menu or what the kit adds to its screens may disappear when the new version is not supported. The targets keep serving.
@@ -84,6 +86,7 @@ API, under `/proxy/drive/api/v2/iscsi/`. Every call needs the UniFi OS session; 
 | `ext/luns/{id}/snapshots` | `GET`, `POST`, `DELETE` (all of them) | |
 | `ext/luns/{id}/snapshots/{snapshot}` | `DELETE` | |
 | `ext/luns/{id}/snapshots/{snapshot}/restore` | `POST` | `{"name", "hostGroupIds"}` |
+| `ext/luns/{id}/snapshots/{snapshot}/revert` | `POST` | none; answers `{"kept"}`, the snapshot of what the LUN held |
 | `ext/luns/{id}/snapshot-schedule` | `GET`, `PATCH` | `{"enabled", "frequency", "weekday", "hour", "minute", "keep"}` |
 | `ext/luns/{id}/snapshot-usage` | `GET` | |
 | `ext/metrics?range=1h\|1d\|1w` | `GET` | `range` chooses the throughput and defaults to `1h` |

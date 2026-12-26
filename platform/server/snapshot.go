@@ -20,6 +20,7 @@ const (
 	snapshotsRoute = apiPrefix + "ext/luns/{id}/snapshots"
 	snapshotRoute  = snapshotsRoute + "/{snap}"
 	restoreRoute   = snapshotRoute + "/restore"
+	revertRoute    = snapshotRoute + "/revert"
 	// snapshotDir sits in the LUN directory, so that a snapshot shares the
 	// extents of its LUN and inherits the no-copy-on-write attribute.
 	snapshotDir    = ".snapshots"
@@ -80,6 +81,26 @@ func reflinkCopy(src, dst string) error {
 		}
 	}
 	return err
+}
+
+// reflinkOver gives the existing file dst the data of src, which it then
+// shares on disk. Both files must be on the same btrfs volume. Either dst
+// holds all the data of src, or it is left as it was.
+func reflinkOver(src, dst string) error {
+	in, err := os.Open(src)
+	if err != nil {
+		return fmt.Errorf("open %s: %w", src, err)
+	}
+	defer in.Close()
+	out, err := os.OpenFile(dst, os.O_WRONLY, 0)
+	if err != nil {
+		return fmt.Errorf("open %s: %w", dst, err)
+	}
+	defer out.Close()
+	if _, _, errno := syscall.Syscall(syscall.SYS_IOCTL, out.Fd(), ficlone, in.Fd()); errno != 0 {
+		return fmt.Errorf("clone %s over %s: %w", src, dst, errno)
+	}
+	return out.Sync()
 }
 
 // snapshotsOf returns the directory that holds the snapshots of a LUN.
@@ -162,6 +183,7 @@ func (wr *writer) snapshotRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("DELETE "+snapshotsRoute, slow(wr.handle(wr.deleteSnapshots)))
 	mux.HandleFunc("DELETE "+snapshotRoute, wr.onSnapshot(wr.deleteSnapshot))
 	mux.HandleFunc("POST "+restoreRoute, wr.onSnapshot(wr.restoreSnapshot))
+	mux.HandleFunc("POST "+revertRoute, wr.onSnapshot(wr.revertSnapshot))
 	mux.HandleFunc("GET "+scheduleRoute, wr.getSchedule)
 	mux.HandleFunc("PATCH "+scheduleRoute, wr.handle(wr.setSchedule))
 }
@@ -371,4 +393,58 @@ func (wr *writer) newLUNTargets(in restoreRequest) ([]string, error) {
 		}
 	}
 	return targetIQNs(in.HostGroupIDs, state.targets)
+}
+
+// revertSnapshot answers POST /ext/luns/{id}/snapshots/{snap}/revert: it gives
+// the LUN the data of the snapshot. The LUN keeps its serial number, its host
+// groups, its snapshots and its schedule, so a host finds the same disk. What
+// the LUN held is kept as a new snapshot, named in the answer.
+//
+// A host that has the LUN mounted would go on writing what it remembers of
+// the old data: the revert is refused while a host is connected. Disconnecting
+// the hosts, and keeping them so until the answer, is left to the person.
+func (wr *writer) revertSnapshot(snap string) change {
+	return func(_ context.Context, id string, _ json.RawMessage) (any, error) {
+		b, err := wr.lunInDir(id)
+		if err != nil {
+			return nil, err
+		}
+		source, err := snapshotFile(b, snap)
+		if err != nil {
+			return nil, err
+		}
+		if source.SizeBytes != b.SizeBytes {
+			return nil, conflict("snapshot %s has not the size of %q: %d bytes for %d", snap, b.Name, source.SizeBytes, b.SizeBytes)
+		}
+		if err := wr.checkNoHost(b.Name); err != nil {
+			return nil, err
+		}
+		if err := wr.checkRoom(b.Name, source.UsedBytes); err != nil {
+			return nil, err
+		}
+		kept, err := wr.snapshot(b, false)
+		if err != nil {
+			return nil, err
+		}
+		if err := wr.overwrite(source.File, b.File); err != nil {
+			return nil, err
+		}
+		return map[string]snapshotJSON{"kept": kept}, nil
+	}
+}
+
+// checkNoHost refuses when a host is connected to a target that exports a
+// LUN. LIO tells the sessions of a target, not the LUNs they use: a host
+// connected for another LUN of the target is refused too.
+func (wr *writer) checkNoHost(name string) error {
+	targets, err := wr.read.lio.targets()
+	if err != nil {
+		return err
+	}
+	for _, t := range targets {
+		if hosts := activeHosts(t); contains(t.Backstores, name) && len(hosts) > 0 {
+			return conflict("LUN %q is in use by %s: unmount and disconnect it first", name, strings.Join(hosts, ", "))
+		}
+	}
+	return nil
 }

@@ -58,7 +58,7 @@ test("two cards come after the card that removes the LUN: the space and the sche
   assert.equal(text(drawn), [
     "IDlun-1 Name = data", "Map LUN to Host Groups", "Remove LUN",
     "Snapshots Space Used = 3.0 MB (5.0 GB free on the volume) Schedule = Off Take Snapshot",
-    "Snapshot List " + when("2026-12-24T12:00:00Z") + " = 2.0 KBRestoreDelete " + when("2026-12-25T02:00:00Z") + " (Scheduled) = RestoreDelete Delete All",
+    "Snapshot List " + when("2026-12-24T12:00:00Z") + " = 2.0 KBRestoreRevertDelete " + when("2026-12-25T02:00:00Z") + " (Scheduled) = RestoreRevertDelete Delete All",
   ].join(" "));
   assert.deepEqual(fake.asked.map((address) => address.replace("/proxy/drive/api/v2/iscsi/" + PATH, "")).sort(), ["snapshot-schedule", "snapshot-usage", "snapshots"]);
   assert.deepEqual(state.files[FILE], { kind: "override", on: true, seen: 1, hits: 1, error: "" });
@@ -103,6 +103,27 @@ test("deleting a snapshot asks for a confirmation whose button waits 5 seconds",
   await press(drawn, "confirm:Delete");
   assert.deepEqual(fake.sent.map((asked) => asked.method + " " + asked.path), ["DELETE " + PATH + "snapshots/" + FIRST]);
   assert.doesNotMatch(text(drawn), /2\.0 KB/);
+});
+
+test("\"Revert\" asks for a confirmation that tells to disconnect the hosts, then gives the LUN the data of the snapshot", async () => {
+  const fake = server({ ["POST " + PATH + "snapshots/" + FIRST + "/revert"]: OK });
+  const { drawn } = await panel(fake);
+  await press(drawn, "Revert");
+  assert.equal(drawn.root.findByType("dialog").props["data-seconds"], 5);
+  assert.match(text(drawn), /Revert LUN \| The data of data is replaced by the data it held on .*kept as a new snapshot\. Unmount and disconnect the LUN on every host first/);
+  assert.deepEqual(fake.sent, []);
+  await press(drawn, "confirm:Revert");
+  assert.deepEqual(fake.sent, [{ method: "POST", path: PATH + "snapshots/" + FIRST + "/revert", body: undefined, token: "token-of-the-session" }]);
+});
+
+test("a revert the NAS refuses, as a host is connected, shows its message", async () => {
+  const refused = { status: 409, body: { err: { msg: "LUN \"data\" is in use by iqn.host: unmount and disconnect it first" } } };
+  const fake = server({ ["POST " + PATH + "snapshots/" + FIRST + "/revert"]: refused });
+  const { drawn, errors } = await panel(fake);
+  await press(drawn, "Revert");
+  await press(drawn, "confirm:Revert");
+  assert.match(text(drawn), /is in use by iqn\.host: unmount and disconnect it first/);
+  assert.deepEqual(errors, []);
 });
 
 test("a confirmation that is cancelled asks for nothing", async () => {

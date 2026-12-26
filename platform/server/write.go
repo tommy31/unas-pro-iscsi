@@ -120,16 +120,17 @@ type lioState struct {
 
 // writer applies the changes asked by the Drive UI, one at a time.
 type writer struct {
-	read     api
-	lio      changer
-	now      func() time.Time
-	lunDir   string
-	roles    []string
-	checkDir func(dir string) error
-	clone    func(src, dst string) error
-	free     func(dir string) (int64, error)
-	attempts map[string]attempt
-	mu       sync.Mutex
+	read      api
+	lio       changer
+	now       func() time.Time
+	lunDir    string
+	roles     []string
+	checkDir  func(dir string) error
+	clone     func(src, dst string) error
+	overwrite func(src, dst string) error
+	free      func(dir string) (int64, error)
+	attempts  map[string]attempt
+	mu        sync.Mutex
 }
 
 // change is one operation of the API: it returns the document to answer.
