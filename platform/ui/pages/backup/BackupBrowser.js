@@ -6,6 +6,7 @@
 // the restore in progress or the last one, and the table of the tasks: name, LUN, destination, status and
 // next backup. A row opens the side panel of Drive on the task (pages/backup/TaskDetails.js). "Create
 // Backup Task" and "Edit" go to the screen of a task, /drive/lun-backups/new and /drive/lun-backups/edit/<id>.
+// "Restore from Folder" opens the side panel on the copies of any folder (pages/backup/FolderRestore.js).
 // Reads: GET ext/backup-tasks, again every 3 seconds while a backup or a restore runs.
 // Writes: POST ext/backup-copies/restore/cancel.
 // Used by: pages/backup/BackupPage.js.
@@ -16,6 +17,9 @@ kit.define("pages/backup/BackupBrowser", function (drive) {
   var layout = drive.use("pages/s3/Layout");
   var texts = drive.use("pages/backup/BackupTexts");
   var TaskDetails = drive.use("pages/backup/TaskDetails");
+  var FolderRestore = drive.use("pages/backup/FolderRestore");
+  // What the side panel holds while it shows the copies of a folder, in the place of the identifier of a task.
+  var FROM_FOLDER = "from a folder";
   var EVERY = 3000;
   var FILTERS = ["all", "successful", "failed", "running", "never"];
   var COLUMNS = [
@@ -54,7 +58,7 @@ kit.define("pages/backup/BackupBrowser", function (drive) {
     var navigate = parts.useNavigate();
     var search = React.useState("");
     var filter = React.useState("all");
-    // The identifier of the task whose side panel is in, or nothing.
+    // The identifier of the task whose side panel is in, FROM_FOLDER for the copies of a folder, or nothing.
     var panel = React.useState("");
     var failed = React.useState("");
     var tasks = (listed.value && listed.value.tasks) || [];
@@ -113,6 +117,7 @@ kit.define("pages/backup/BackupBrowser", function (drive) {
     var left = [
       create("div", { key: "search" }, create(parts.Search, { "aria-label": "Search the backup tasks", placeholder: "Search", value: search[0], onChange: search[1] })),
       create(parts.Button, { key: "create", variant: "secondary", Icon: parts.icons.add, onClick: createTask }, "Create Backup Task"),
+      create(parts.Button, { key: "restore", variant: "tertiary", onClick: function () { panel[1](FROM_FOLDER); } }, "Restore from Folder"),
       create(layout.Groups, { key: "groups" }, create(layout.Group, { header: "Status" }, FILTERS.map(function (id) {
         return create(layout.Choice, { key: id, id: "unas-kit-backup-status-" + id, checked: filter[0] === id, onClick: function () { filter[1](id); } },
           id === "all" ? null : create(parts.StatusBall, { variant: texts.STATES[id].ball }),
@@ -127,8 +132,9 @@ kit.define("pages/backup/BackupBrowser", function (drive) {
       onEdit: function () { navigate(texts.HOME + "/edit/" + open.id); },
       onDeleted: function () { close(); refresh(); },
     }) : null;
+    if (panel[0] === FROM_FOLDER) side = create(FolderRestore, { busy: busy, onClose: close, onRestored: function () { close(); refresh(); } });
     return create(layout.Layout, { file: drive.id, left: left, right: [
-      create(parts.SidePanel, { key: "panel", in: Boolean(side), onClose: close, header: open ? open.name : "" }, side),
+      create(parts.SidePanel, { key: "panel", in: Boolean(side), onClose: close, header: open ? open.name : "Restore from Folder" }, side),
       failed[0] ? create(parts.Alert, { key: "failed", type: "danger", text: failed[0] }) : null,
       restore ? create(RestoreNotice, {
         key: "restore", restore: restore,

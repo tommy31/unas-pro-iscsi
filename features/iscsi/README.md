@@ -45,7 +45,9 @@ Record Size and Compression are ZFS settings: they are ignored.
 - A task copies the LUN, as it is when the task runs, to `<folder>/<LUN name>/<date>.img` in the shared drive. The LUN stays in use during the copy.
 - Every run adds one dated file to the directory of the LUN. Two tasks that copy the same LUN to the same folder share that directory, and each deletes the oldest copies beyond its own number to keep, whichever task made them: give them different folders.
 - Open a task for its state, "Run Now", "Edit", its copies and "Delete Task", which keeps the copies.
+- "Delete", on a copy, deletes it from the shared drive after a confirmation. It is refused while a backup or a restore runs.
 - "Restore", on a copy, makes a new LUN of it, mapped to no Host Group. The page tells how far the restore is.
+- "Restore from Folder" lists the copies of any folder of a shared drive, chosen in the tree, whether a task names it or not: for a copy brought back to the NAS, or kept after its task was deleted. A copy is a file `<folder>/<LUN name>/<date>.img`, as a task writes it.
 - A copy holds the LUN alone: its snapshots stay with the LUN they were taken of, and the LUN made of a copy starts with none. A LUN is not put back in place from a copy; for that, revert it to a snapshot.
 - To take the copies out of the NAS, add the folder to a backup task of Drive ("Backup" in the menu).
 
@@ -114,6 +116,7 @@ API, under `/proxy/drive/api/v2/iscsi/`. Every call needs the UniFi OS session; 
 | `ext/backup-copies?share=&folder=` | `GET` | the copies found in a folder of a shared drive, with or without a task |
 | `ext/backup-copies/restore` | `POST` | `{"share", "folder", "lun", "copy", "name", "hostGroupIds"}`: a new LUN made of a copy; answers at once, the list of the tasks tells the progress and the result |
 | `ext/backup-copies/restore/cancel` | `POST` | none |
+| `ext/backup-copies/delete` | `POST` | deletes one copy and what describes it: `{"share", "folder", "lun", "copy"}` |
 | `ext/metrics?range=1h\|1d\|1w` | `GET` | `range` chooses the throughput and defaults to `1h` |
 
 Tests, in disposable containers, from the root of the repository:

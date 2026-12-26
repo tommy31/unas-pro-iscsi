@@ -16,7 +16,7 @@ test("the script holds the engine, then what the kit draws, then the screens of 
   const script = assemble();
   assert.deepEqual(script.split("\n").filter((line) => line.startsWith("// ---- ")).map((line) => line.slice(8)), [
     "core/kit.js", "core/webpack.js", "core/api.js", "core/react.js", "core/inspect.js",
-    "pages/backup/BackupBrowser.js", "pages/backup/BackupIcon.js", "pages/backup/BackupPage.js", "pages/backup/BackupTexts.js", "pages/backup/FolderPicker.js", "pages/backup/TaskDetails.js", "pages/backup/TaskEditor.js",
+    "pages/backup/BackupBrowser.js", "pages/backup/BackupIcon.js", "pages/backup/BackupPage.js", "pages/backup/BackupTexts.js", "pages/backup/FolderPicker.js", "pages/backup/FolderRestore.js", "pages/backup/TaskDetails.js", "pages/backup/TaskEditor.js",
     "pages/s3/BucketBrowser.js", "pages/s3/BucketDetails.js", "pages/s3/BucketIcon.js", "pages/s3/BucketList.js", "pages/s3/ConnectionDetails.js", "pages/s3/CopyButton.js", "pages/s3/DeleteSelected.js", "pages/s3/DriveParts.js", "pages/s3/FilesParts.js", "pages/s3/ItemDetails.js", "pages/s3/Layout.js",
     "pages/s3/NameDialog.js", "pages/s3/ObjectTable.js", "pages/s3/Paths.js", "pages/s3/S3Page.js", "pages/s3/ServerState.js", "pages/s3/UploadButton.js", "pages/s3/Usage.js",
     "pages/secrets/BrowserState.js", "pages/secrets/FrameSession.js", "pages/secrets/Paths.js", "pages/secrets/Removal.js", "pages/secrets/SecretDetails.js",

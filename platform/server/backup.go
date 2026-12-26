@@ -137,6 +137,7 @@ func (b *backups) routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET "+backupCopiesRoute, b.listCopies)
 	mux.HandleFunc("POST "+backupCopiesRoute+"/restore", wr.handle(b.restoreCopy))
 	mux.HandleFunc("POST "+backupCopiesRoute+"/restore/cancel", wr.handle(b.cancelRestore))
+	mux.HandleFunc("POST "+backupCopiesRoute+"/delete", wr.handle(b.deleteCopy))
 }
 
 // locked answers a read with the lock of the writer held.

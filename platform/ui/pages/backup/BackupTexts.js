@@ -3,6 +3,7 @@
 // Used by: every file of pages/backup/ that writes one of these.
 kit.define("pages/backup/BackupTexts", function () {
   var HOME = "/lun-backups";
+  var LUN_NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$/;
   var UNITS = ["B", "KB", "MB", "GB", "TB", "PB"];
   var WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
   // The states of a task, as the page names them and as the status ball of Drive shows them.
@@ -44,6 +45,11 @@ kit.define("pages/backup/BackupTexts", function () {
     return task.share + (task.folder ? "/" + task.folder : "");
   }
 
+  // Says what is wrong with the name of a LUN, or nothing.
+  function lunNameProblem(name) {
+    return LUN_NAME.test(name) ? "" : "Letters, digits, \".\", \"_\" or \"-\", starting with a letter or a digit, up to 63 characters.";
+  }
+
   // Returns the state of a task: "running" while it copies, else how its last run ended, else "never".
   function stateOf(task) {
     if (task.running) return "running";
@@ -57,5 +63,5 @@ kit.define("pages/backup/BackupTexts", function () {
     return STATES[state].name + (task.last ? " (" + moment(task.last.at) + ")" : "");
   }
 
-  return { HOME: HOME, WEEKDAYS: WEEKDAYS, STATES: STATES, two: two, size: size, moment: moment, schedule: schedule, place: place, stateOf: stateOf, status: status };
+  return { HOME: HOME, WEEKDAYS: WEEKDAYS, STATES: STATES, two: two, size: size, moment: moment, schedule: schedule, place: place, lunNameProblem: lunNameProblem, stateOf: stateOf, status: status };
 });

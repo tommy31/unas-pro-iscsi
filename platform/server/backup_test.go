@@ -630,6 +630,54 @@ func TestRestoreCopyWithoutDescription(t *testing.T) {
 	}
 }
 
+// TestDeleteCopy checks that a copy is deleted with what describes it, and
+// the refusals: a copy that is not there or is a link, and a deletion while
+// a backup or a restore runs.
+func TestDeleteCopy(t *testing.T) {
+	s, copy := copied(t)
+	dir := filepath.Join(s.shares, testShare, shareDataDir, "luns", "nightly", "db1")
+	if err := os.Symlink(filepath.Join(s.lunDir, "db1.img"), filepath.Join(dir, "20200101T000000Z.img")); err != nil {
+		t.Fatal(err)
+	}
+	with := func(old, new string) string { return strings.Replace(restoreBodyOf(copy), old, new, 1) }
+	s.b.wr.mu.Lock()
+	s.b.job = &backupJob{}
+	s.b.wr.mu.Unlock()
+	if status, answer := s.send(t, http.MethodPost, backupCopiesPath+"/delete", restoreBodyOf(copy), nil); status != http.StatusConflict {
+		t.Errorf("deletion while a job runs: got %d %s, want 409", status, answer)
+	}
+	s.b.wr.mu.Lock()
+	s.b.job = nil
+	s.b.wr.mu.Unlock()
+	for name, c := range map[string]struct {
+		body   string
+		status int
+	}{
+		"no body":              {"", http.StatusBadRequest},
+		"unknown share":        {with(testShare, "homes"), http.StatusBadRequest},
+		"copy that is no copy": {with(copy, "notes.txt"), http.StatusBadRequest},
+		"LUN that climbs":      {with(`"lun":"db1"`, `"lun":".."`), http.StatusBadRequest},
+		"unknown copy":         {with(copy, "20190101T000000Z.img"), http.StatusNotFound},
+		"copy that is a link":  {with(copy, "20200101T000000Z.img"), http.StatusConflict},
+	} {
+		if status, answer := s.send(t, http.MethodPost, backupCopiesPath+"/delete", c.body, nil); status != c.status {
+			t.Errorf("%s: got %d %s, want %d", name, status, answer, c.status)
+		}
+	}
+	if got := s.copies(t); len(got) != 3 {
+		t.Fatalf("after the refusals: %v, want the copy, its description and the link", got)
+	}
+	if status, answer := s.send(t, http.MethodPost, backupCopiesPath+"/delete", restoreBodyOf(copy), nil); status != http.StatusOK || answer != `{"deleted":"`+copy+`"}` {
+		t.Errorf("deletion: got %d %s", status, answer)
+	}
+	if got := s.copies(t); len(got) != 1 || got[0] != "20200101T000000Z.img" {
+		t.Errorf("after the deletion: %v, want the link alone", got)
+	}
+	if _, err := os.Stat(filepath.Join(s.lunDir, "db1.img")); err != nil {
+		t.Errorf("the image the link names: %v, want it untouched", err)
+	}
+}
+
 // TestRestoreCopyRefusals checks every refused restore, and that it leaves
 // no image and no LUN.
 func TestRestoreCopyRefusals(t *testing.T) {

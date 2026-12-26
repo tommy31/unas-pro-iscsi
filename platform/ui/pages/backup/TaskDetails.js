@@ -3,11 +3,11 @@
 // Screen of Drive it follows: the panel of a LUN, /drive/iscsi/luns/<id> (source file of Drive: EditLunPanel).
 // Draws: a card with the LUN, the destination, the schedule, the next and the last run, and the links
 // "Run Now" (or "Cancel Backup" while it copies) and "Edit"; a card "Copies" with each copy of the LUN found
-// in the folder, its size and "Restore", which asks the name of the new LUN in a dialog; and a card with
-// "Delete Task" in red.
-// Drawn with: the panel card, the property list, the link and the removal dialog of Drive, and the
-// dialog that asks a name (pages/s3/NameDialog.js).
-// Reads: GET ext/backup-copies. Writes: POST run, cancel and restore, DELETE of the task.
+// in the folder, its size, "Restore", which asks the name of the new LUN in a dialog, and "Delete", which
+// asks for a confirmation; and a card with "Delete Task" in red, which keeps the copies.
+// Drawn with: the panel card, the property list, the link, the dialog and the removal dialog of Drive,
+// and the dialog that asks a name (pages/s3/NameDialog.js).
+// Reads: GET ext/backup-copies. Writes: POST run, cancel, restore and delete of a copy, DELETE of the task.
 // Used by: pages/backup/BackupBrowser.js.
 kit.define("pages/backup/TaskDetails", function (drive) {
   var React = drive.React;
@@ -16,14 +16,8 @@ kit.define("pages/backup/TaskDetails", function (drive) {
   var layout = drive.use("pages/s3/Layout");
   var texts = drive.use("pages/backup/BackupTexts");
   var NameDialog = drive.use("pages/s3/NameDialog");
-  var LUN_NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$/;
   var STACK = { display: "flex", flexDirection: "column", gap: "16px" };
   var ACTION = { marginTop: "6px" };
-
-  // Says what is wrong with the name of a LUN, or nothing.
-  function nameProblem(name) {
-    return LUN_NAME.test(name) ? "" : "Letters, digits, \".\", \"_\" or \"-\", starting with a letter or a digit, up to 63 characters.";
-  }
 
   // Writes the lines of the task.
   function linesOf(task) {
@@ -48,6 +42,8 @@ kit.define("pages/backup/TaskDetails", function (drive) {
     var copies = drive.useLoad(function () { return drive.api.read(address); }, task.id + "|" + address + "|" + (task.last ? task.last.at : ""));
     // The copy whose restore is asked, while the dialog that names the new LUN is open.
     var restoring = React.useState("");
+    // The copy whose deletion is asked, while the dialog that confirms it is open, and how the deletion goes.
+    var removing = React.useState({ copy: "", busy: false, failed: "" });
     // Asks the API for one change of the task, then reads the page again.
     function ask(method, path) {
       return drive.api.send(method, path).then(props.onChanged, props.onFailed);
@@ -57,13 +53,33 @@ kit.define("pages/backup/TaskDetails", function (drive) {
       return drive.api.send("POST", "ext/backup-copies/restore", { share: task.share, folder: task.folder, lun: task.lunName, copy: restoring[0], name: name, hostGroupIds: [] })
         .then(function () { restoring[1](""); props.onChanged(); });
     }
+    // Asks the API to delete the copy, then closes the dialog and reads the copies again.
+    function remove() {
+      var copy = removing[0].copy;
+      removing[1]({ copy: copy, busy: true, failed: "" });
+      drive.api.send("POST", "ext/backup-copies/delete", { share: task.share, folder: task.folder, lun: task.lunName, copy: copy }).then(function () {
+        removing[1]({ copy: "", busy: false, failed: "" });
+        copies.again();
+      }, function (error) {
+        removing[1]({ copy: copy, busy: false, failed: error.message });
+      });
+    }
+    // Closes the dialog that confirms a deletion.
+    function keep() {
+      removing[1]({ copy: "", busy: false, failed: "" });
+    }
+    // Writes the moment the copy with this name was taken.
+    function takenAt(name) {
+      return texts.moment(found.filter(function (copy) { return copy.copy === name; }).map(function (copy) { return copy.takenAt; })[0]);
+    }
     var found = ((copies.value && copies.value.copies) || []).filter(function (copy) { return copy.lun === task.lunName; });
     var copyLines = found.map(function (copy) {
       return {
         label: texts.moment(copy.takenAt),
         value: create(layout.Row, null,
           create(parts.Text, { variant: "body-secondary" }, texts.size(copy.usedBytes)),
-          create(parts.Link, { isDisabled: props.busy, onClick: function () { restoring[1](copy.copy); } }, "Restore")),
+          create(parts.Link, { isDisabled: props.busy, onClick: function () { restoring[1](copy.copy); } }, "Restore"),
+          create(parts.Link, { isDisabled: props.busy, onClick: function () { removing[1]({ copy: copy.copy, busy: false, failed: "" }); } }, "Delete")),
       };
     });
     if (copies.failed) copyLines = [{ label: "Copies", value: "Not listed: " + copies.failed }];
@@ -87,10 +103,19 @@ kit.define("pages/backup/TaskDetails", function (drive) {
         onCancel: function () {},
       })),
       restoring[0] ? create(NameDialog, {
-        title: "Restore as a New LUN", action: "Restore", label: "Name of the New LUN", check: nameProblem,
-        question: "The copy of " + texts.moment(found.filter(function (copy) { return copy.copy === restoring[0]; }).map(function (copy) { return copy.takenAt; })[0]) +
+        title: "Restore as a New LUN", action: "Restore", label: "Name of the New LUN", check: texts.lunNameProblem,
+        question: "The copy of " + takenAt(restoring[0]) +
           " becomes a new LUN, mapped to no Host Group. " + task.lunName + " is not touched.",
         onName: restore, onClose: function () { restoring[1](""); },
-      }) : null);
+      }) : null,
+      removing[0].copy ? create(parts.Modal, {
+        isOpen: true, title: "Delete the Copy?", size: "small", onRequestClose: keep,
+        actions: [
+          { text: "Cancel", variant: "tertiary", onClick: keep },
+          { text: "Delete", variant: "primary", color: "danger", disabled: removing[0].busy, onClick: remove },
+        ],
+      }, create("div", { "data-unas-kit": drive.id, style: STACK },
+        create(parts.Text, { variant: "body-secondary" }, "The copy of " + takenAt(removing[0].copy) + " of " + task.lunName + " is deleted from the shared drive " + task.share + ". It cannot be restored afterwards."),
+        removing[0].failed ? create(parts.Alert, { type: "danger", text: removing[0].failed }) : null)) : null);
   };
 });

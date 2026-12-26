@@ -85,7 +85,7 @@ test("the menu holds LUN Backup after the Backup of Drive, and its address lists
     "Nightly db db Sauvegarde/lun-backups Successful (" + moment("2026-12-26T02:30:05Z") + ") " + moment("2026-12-27T02:30:00Z"),
     "Web by hand web Sauvegarde/lun-backups Never Run -",
   ]);
-  assert.match(pageText(renderer), /^Create Backup Task Status All Successful Failed Running Never Run Clear Filters Added by unas-pro-kit, not by Ubiquiti\./);
+  assert.match(pageText(renderer), /^Create Backup Task Restore from Folder Status All Successful Failed Running Never Run Clear Filters Added by unas-pro-kit, not by Ubiquiti\./);
   assert.deepEqual([...new Set(marks(renderer))].filter((mark) => mark.startsWith("pages/backup/")).sort(), ["pages/backup/BackupBrowser", "pages/backup/BackupIcon", "pages/backup/BackupPage"]);
   assert.equal(state.files["pages/backup/BackupPage"].on, true);
   assert.deepEqual(errors, []);
@@ -117,7 +117,7 @@ test("a row opens the panel of its task: its lines, the copies of its LUN, and t
   await press(tags(renderer, "tr")[1]);
   const text = drawnText(panel(renderer));
   assert.match(text, /^Nightly db LUN db Destination Sauvegarde\/lun-backups\/db Schedule Every day at 02:30 Copies Kept 7 Status Successful /);
-  assert.match(text, /Run Now Edit Copies .* 50\.0 MB Restore .* 51\.0 MB Restore Delete Task$/);
+  assert.match(text, /Run Now Edit Copies .* 50\.0 MB Restore Delete .* 51\.0 MB Restore Delete Delete Task$/);
   assert.equal(text.split("Restore").length - 1, 2, "the copy of another LUN in the folder is not shown");
   await press(within(panel(renderer), "a", "Run Now"));
   assert.deepEqual(changes(server), ["POST " + TASKS + "/" + NIGHTLY.id + "/run"]);
@@ -144,7 +144,7 @@ test("a run the NAS refuses shows its message, and a task that copies tells how 
 // Returns the answers of a NAS whose shared drive Sauvegarde holds the folder luns, which holds hourly.
 function withFolders(changes = {}) {
   return answers({
-    "ext/backup-folders?share=Sauvegarde&folder=": ok({ folders: ["luns", "photos"] }),
+    "ext/backup-folders?share=Sauvegarde&folder=": ok({ folders: ["lun-backups", "luns", "photos"] }),
     "ext/backup-folders?share=Sauvegarde&folder=luns": ok({ folders: ["hourly"] }),
     ...changes,
   });
@@ -191,9 +191,9 @@ test("Create can always be pressed: it shows what is missing, then creates the t
   assert.equal(within(tree(renderer), "button", "Select").props.disabled, true);
   await press(square(renderer, "Open Sauvegarde"));
   await press(square(renderer, "Open Sauvegarde/luns"));
-  assert.match(drawnText(tree(renderer)), /^\u2212 Sauvegarde \u2212 luns \+ hourly \+ photos \+ Photos Select Cancel$/);
+  assert.match(drawnText(tree(renderer)), /^\u2212 Sauvegarde \+ lun-backups \u2212 luns \+ hourly \+ photos \+ Photos Select Cancel$/);
   await press(square(renderer, "Close Sauvegarde/luns"));
-  assert.match(drawnText(tree(renderer)), /^\u2212 Sauvegarde \+ luns \+ photos \+ Photos Select Cancel$/);
+  assert.match(drawnText(tree(renderer)), /^\u2212 Sauvegarde \+ lun-backups \+ luns \+ photos \+ Photos Select Cancel$/);
   await press(square(renderer, "Open Sauvegarde/luns"));
   await press(radio(renderer, "folder-Sauvegarde/luns/hourly"));
   await press(within(tree(renderer), "button", "Select"));
@@ -294,6 +294,81 @@ test("Restore asks the name of the new LUN, then the NAS for a LUN made of the c
     body: { share: "Sauvegarde", folder: "lun-backups", lun: "db", copy: "20261226T013000Z.img", name: "db-restored", hostGroupIds: [] },
   });
   assert.equal(renderer.root.findAllByType("dialog").length, 0);
+});
+
+test("Delete, on a copy, asks for a confirmation, then the NAS to delete the copy, and reads the copies again", async () => {
+  let kept = FOUND.copies;
+  const { renderer, server } = await openBackup(answers({
+    [COPIES]: () => ok({ copies: kept }),
+    "POST ext/backup-copies/delete": (body) => {
+      if (body.copy === "20261225T013000Z.img") return refused(409, "a backup or a restore runs: delete the copy when it is over");
+      kept = kept.filter((copy) => copy.copy !== body.copy);
+      return ok({ deleted: body.copy });
+    },
+  }));
+  await press(tags(renderer, "tr")[1]);
+  const links = () => panel(renderer).findAll((node) => node.type === "a" && drawnText(node) === "Delete");
+  const dialog = () => renderer.root.findByType("dialog");
+  assert.equal(links().length, 2);
+  await press(links()[0]);
+  assert.match(drawnText(dialog()), /^Delete the Copy\? The copy of .* of db is deleted from the shared drive Sauvegarde\. It cannot be restored afterwards\. Cancel Delete$/);
+  await press(within(dialog(), "button", "Delete"));
+  assert.match(drawnText(dialog()), /a backup or a restore runs: delete the copy when it is over/);
+  await press(within(dialog(), "button", "Cancel"));
+  assert.equal(renderer.root.findAllByType("dialog").length, 0);
+  assert.equal(links().length, 2, "a refused deletion keeps the copy");
+  await press(links()[1]);
+  await press(within(dialog(), "button", "Delete"));
+  assert.deepEqual(server.sent[1], {
+    method: "POST", path: "ext/backup-copies/delete", token: "token-of-the-session",
+    body: { share: "Sauvegarde", folder: "lun-backups", lun: "db", copy: "20261226T013000Z.img" },
+  });
+  assert.equal(renderer.root.findAllByType("dialog").length, 0);
+  assert.equal(links().length, 1, "the copies are read again");
+});
+
+test("Restore from Folder lists the copies of a chosen folder, of every LUN, and restores one as a new LUN", async () => {
+  const { renderer, server } = await openBackup(withFolders({
+    "ext/backup-copies?share=Sauvegarde&folder=luns": ok({ copies: [] }),
+    "POST ext/backup-copies/restore": ok({}),
+  }));
+  await press(one(renderer, "button", "Restore from Folder"));
+  assert.match(drawnText(panel(renderer)), /^Restore from Folder Choose the folder that holds the copies\. \+ Sauvegarde \+ Photos Select Cancel$/);
+  await press(square(renderer, "Open Sauvegarde"));
+  await press(radio(renderer, "folder-Sauvegarde/luns"));
+  await press(within(tree(renderer), "button", "Select"));
+  assert.match(drawnText(panel(renderer)), /^Restore from Folder Folder Sauvegarde\/luns Change Folder Copies Copies None A copy is a file <name of the LUN>\/<date>\.img in the folder, as a backup task writes it\.$/);
+  await press(within(panel(renderer), "a", "Change Folder"));
+  await press(square(renderer, "Open Sauvegarde"));
+  await press(radio(renderer, "folder-Sauvegarde/lun-backups"));
+  await press(within(tree(renderer), "button", "Select"));
+  const text = drawnText(panel(renderer));
+  assert.match(text, /Folder Sauvegarde\/lun-backups Change Folder Copies db, .* 50\.0 MB Restore db, .* 51\.0 MB Restore web, .* 1\.0 KB Restore$/);
+  await press(panel(renderer).findAll((node) => node.type === "a" && drawnText(node) === "Restore")[2]);
+  const dialog = () => renderer.root.findByType("dialog");
+  assert.match(drawnText(dialog()), /^Restore as a New LUN The copy of .* of web becomes a new LUN, mapped to no Host Group\./);
+  await type(dialog().findByType("input"), "web-restored");
+  await press(within(dialog(), "button", "Restore"));
+  assert.deepEqual(server.sent, [{
+    method: "POST", path: "ext/backup-copies/restore", token: "token-of-the-session",
+    body: { share: "Sauvegarde", folder: "lun-backups", lun: "web", copy: "20261224T013000Z.img", name: "web-restored", hostGroupIds: [] },
+  }]);
+  assert.equal(tags(renderer, "aside").filter((node) => node.props["data-side"] === "panel").length, 0, "the panel closes once the restore is asked");
+});
+
+test("Restore from Folder says why the shared drives or the copies are not listed, and Cancel closes it", async () => {
+  const blind = await openBackup(answers({ "ext/backup-destinations": { status: 500, body: {} } }));
+  await press(one(blind.renderer, "button", "Restore from Folder"));
+  assert.deepEqual(alerts(blind.renderer), ["danger: The shared drives are not listed: ext/backup-destinations answers HTTP 500"]);
+  const { renderer } = await openBackup(withFolders({ [COPIES]: { status: 500, body: {} } }));
+  await press(one(renderer, "button", "Restore from Folder"));
+  await press(within(tree(renderer), "button", "Cancel"));
+  assert.equal(tags(renderer, "aside").filter((node) => node.props["data-side"] === "panel").length, 0);
+  await press(one(renderer, "button", "Restore from Folder"));
+  await press(square(renderer, "Open Sauvegarde"));
+  await press(radio(renderer, "folder-Sauvegarde/lun-backups"));
+  await press(within(tree(renderer), "button", "Select"));
+  assert.match(drawnText(panel(renderer)), /Copies Copies Not listed: ext\/backup-copies\?share=Sauvegarde&folder=lun-backups answers HTTP 500/);
 });
 
 test("a restore tells how far it is and can be cancelled, then how it ended", async () => {

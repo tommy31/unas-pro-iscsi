@@ -174,6 +174,45 @@ func (b *backups) copySource(in copyRestoreRequest) (copySource, error) {
 	return copySource{image: image, side: side, usedBytes: int64(stat.Blocks) * 512}, nil
 }
 
+// deleteCopy answers POST /ext/backup-copies/delete: one copy is deleted from
+// its shared drive, with what describes it. It is refused while a backup or a
+// restore runs: one of them may be reading the copy or its folder.
+func (b *backups) deleteCopy(_ context.Context, _ string, body json.RawMessage) (any, error) {
+	var in copyRestoreRequest
+	if err := json.Unmarshal(body, &in); err != nil {
+		return nil, badRequest("body: %v", err)
+	}
+	folder, err := b.folder(in.Share, in.Folder)
+	if err != nil {
+		return nil, err
+	}
+	if !lunNamePattern.MatchString(in.Lun) || !backupCopyPattern.MatchString(in.Copy) {
+		return nil, badRequest("lun and copy must name a copy as the list gives it")
+	}
+	if b.job != nil {
+		return nil, conflict("a backup or a restore runs: delete the copy when it is over")
+	}
+	data := filepath.Join(b.sharesDir, in.Share, shareDataDir)
+	image := filepath.Join(folder, in.Lun, in.Copy)
+	if _, err := regularFile(data, image); errors.Is(err, os.ErrNotExist) {
+		return nil, notFound("copy")
+	} else if err != nil {
+		return nil, conflict("this copy is not deleted: %v", err)
+	}
+	if err := os.Remove(image); err != nil {
+		return nil, fmt.Errorf("delete the copy %s: %w", image, err)
+	}
+	// What describes the copy goes with it, unless a link took its name.
+	sidecar := strings.TrimSuffix(image, ".img") + backupSidecarExt
+	if _, err := regularFile(data, sidecar); err == nil {
+		if err := os.Remove(sidecar); err != nil {
+			return nil, fmt.Errorf("delete %s: %w", sidecar, err)
+		}
+	}
+	log.Printf("INFO copy %s deleted on request", image)
+	return map[string]string{"deleted": in.Copy}, nil
+}
+
 // restoreCopy answers POST /ext/backup-copies/restore: a new LUN is made of a
 // copy. The image is copied in the background and the answer does not wait
 // for it: the list of the tasks tells the progress and the result.
