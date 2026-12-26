@@ -232,7 +232,7 @@ func run(ctx context.Context, s settings) error {
 	if s.writeRoles != "" || s.csiAddr != "" {
 		wr = &writer{
 			read: read, lio: helper{python: pythonPath, script: s.helper}, now: time.Now,
-			lunDir: s.lunDir, roles: roleList(s.writeRoles), checkDir: checkLUNDir, clone: reflinkCopy, free: freeBytes,
+			lunDir: s.lunDir, roles: roleList(s.writeRoles), checkDir: checkLUNDir, clone: reflinkCopy, overwrite: reflinkOver, free: freeBytes,
 		}
 	}
 	work, stopWork := context.WithCancel(ctx)

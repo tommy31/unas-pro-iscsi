@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 )
 
 const (
@@ -266,5 +267,151 @@ func TestReflinkCopy(t *testing.T) {
 		t.Error("copy differs from its source")
 	case err != nil && !errors.Is(statErr, os.ErrNotExist):
 		t.Errorf("failed copy (%v) left a file behind: %v", err, statErr)
+	}
+}
+
+// copyOver stands in for the reflink over an existing image, which needs
+// btrfs: it copies the first block of src into dst, which must exist.
+func copyOver(src, dst string) error {
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	out, err := os.OpenFile(dst, os.O_WRONLY, 0)
+	if err != nil {
+		return err
+	}
+	defer out.Close()
+	if _, err := io.CopyN(out, in, 4096); err != nil {
+		return err
+	}
+	return out.Sync()
+}
+
+// revertSetup is a service with one LUN, db1, exported by the test host
+// group. A snapshot holds "before", the LUN holds "after!", and one minute
+// has passed since the snapshot.
+func revertSetup(t *testing.T) writeSetup {
+	t.Helper()
+	s := newWriteSetup(t)
+	body := strings.Replace(lunBody, `"hostGroupIds":[]`, `"hostGroupIds":["`+hostGroupID(testTarget)+`"]`, 1)
+	if status, answer := s.send(t, http.MethodPost, "luns", body, nil); status != http.StatusOK {
+		t.Fatalf("create: %d %s", status, answer)
+	}
+	image := filepath.Join(s.lunDir, "db1.img")
+	writeStart(t, image, "before")
+	if status, answer := s.send(t, http.MethodPost, snapshotsPath, "", nil); status != http.StatusOK {
+		t.Fatalf("snapshot: %d %s", status, answer)
+	}
+	writeStart(t, image, "after!")
+	s.wr.now = func() time.Time { return fixedNow().Add(time.Minute) }
+	return s
+}
+
+// TestRevertPutsTheLUNBack checks that a revert gives the LUN the data of the
+// snapshot, keeps what it replaces as a new snapshot, and leaves LIO alone.
+func TestRevertPutsTheLUNBack(t *testing.T) {
+	s := revertSetup(t)
+	const kept = "20261224T120100Z"
+	status, answer := s.send(t, http.MethodPost, snapshotsPath+"/"+testSnapshot+"/revert", "", nil)
+	if status != http.StatusOK || !strings.Contains(answer, `"kept":{"id":"`+kept+`"`) {
+		t.Fatalf("revert: got %d %s, want 200 naming the snapshot kept", status, answer)
+	}
+	if got := readStart(t, filepath.Join(s.lunDir, "db1.img"), 6); got != "before" {
+		t.Errorf("LUN holds %q after the revert, want the data of the snapshot", got)
+	}
+	if got := readStart(t, filepath.Join(s.lunDir, snapshotDir, "db1", kept+".img"), 6); got != "after!" {
+		t.Errorf("snapshot kept holds %q, want what the LUN held before the revert", got)
+	}
+	if !reflect.DeepEqual(s.lio.ops, []string{"create_lun"}) {
+		t.Errorf("sent %v, want no change to LIO", s.lio.ops)
+	}
+	if status, answer := s.send(t, http.MethodGet, "luns", "", nil); !strings.Contains(answer, `"id":"serial-db1"`) || !strings.Contains(answer, hostGroupID(testTarget)) {
+		t.Errorf("LUN after the revert: got %d %s, want its identifier and its host group", status, answer)
+	}
+}
+
+// TestRevertRefusals checks every refused revert, and that it changes nothing.
+func TestRevertRefusals(t *testing.T) {
+	revert := snapshotsPath + "/" + testSnapshot + "/revert"
+	session := func(t *testing.T, s writeSetup) {
+		put(t, filepath.Join(s.lio.root, "iscsi", testTarget, portalGroup, "acls", testHost, "info"), "InitiatorName: "+testHost)
+	}
+	cases := []struct {
+		name, path string
+		headers    map[string]string
+		arrange    func(t *testing.T, s writeSetup)
+		status     int
+		says       string
+	}{
+		{"by a viewer", revert, map[string]string{"X-UserRole": "viewer"}, nil, http.StatusForbidden, ""},
+		{"of an unknown LUN", "ext/luns/nope/snapshots/" + testSnapshot + "/revert", nil, nil, http.StatusNotFound, ""},
+		{"to an unknown snapshot", snapshotsPath + "/20200101T000000Z/revert", nil, nil, http.StatusNotFound, ""},
+		{"to a bad identifier", snapshotsPath + "/yesterday/revert", nil, nil, http.StatusBadRequest, ""},
+		{"while a host is connected", revert, nil, session, http.StatusConflict, testHost},
+		{"on a full volume", revert, nil, func(_ *testing.T, s writeSetup) {
+			s.wr.free = func(string) (int64, error) { return 1, nil }
+		}, http.StatusConflict, "free space"},
+		{"in the second of a snapshot", revert, nil, func(_ *testing.T, s writeSetup) { s.wr.now = fixedNow }, http.StatusConflict, "this second"},
+		{"to a snapshot of another size", revert, nil, func(t *testing.T, s writeSetup) {
+			if err := os.Truncate(filepath.Join(s.lunDir, snapshotDir, "db1", testSnapshot+".img"), 4096); err != nil {
+				t.Fatal(err)
+			}
+		}, http.StatusConflict, "size"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			s := revertSetup(t)
+			if c.arrange != nil {
+				c.arrange(t, s)
+			}
+			status, answer := s.send(t, http.MethodPost, c.path, "", c.headers)
+			if status != c.status || !strings.Contains(answer, c.says) {
+				t.Errorf("got %d %s, want %d saying %q", status, answer, c.status, c.says)
+			}
+			if got := readStart(t, filepath.Join(s.lunDir, "db1.img"), 6); got != "after!" || len(s.lio.ops) != 1 {
+				t.Errorf("a refused revert changed something: LUN holds %q, sent %v", got, s.lio.ops)
+			}
+			if status, answer := s.send(t, http.MethodGet, snapshotsPath, "", nil); strings.Count(answer, `"id"`) != 1 {
+				t.Errorf("snapshots after the refusal: got %d %s, want one", status, answer)
+			}
+		})
+	}
+}
+
+// TestRevertThatCannotBeWritten checks that a revert whose write fails
+// leaves the LUN as it was.
+func TestRevertThatCannotBeWritten(t *testing.T) {
+	s := revertSetup(t)
+	s.wr.overwrite = func(string, string) error { return errors.New("not a btrfs volume") }
+	if status, answer := s.send(t, http.MethodPost, snapshotsPath+"/"+testSnapshot+"/revert", "", nil); status != http.StatusInternalServerError {
+		t.Errorf("got %d %s, want 500", status, answer)
+	}
+	if got := readStart(t, filepath.Join(s.lunDir, "db1.img"), 6); got != "after!" || len(s.lio.ops) != 1 {
+		t.Errorf("LUN holds %q after %v, want it and LIO as before", got, s.lio.ops)
+	}
+}
+
+// TestReflinkOver checks that only an existing image is written over, and
+// that a refused write leaves it as it was: the real sharing is checked on
+// the NAS.
+func TestReflinkOver(t *testing.T) {
+	dir := t.TempDir()
+	src, dst := filepath.Join(dir, "src.img"), filepath.Join(dir, "dst.img")
+	put(t, src, "content")
+	if err := reflinkOver(src, dst); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("missing destination: got %v, want not exist", err)
+	}
+	put(t, dst, "present")
+	if err := reflinkOver(filepath.Join(dir, "missing.img"), dst); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("missing source: got %v, want not exist", err)
+	}
+	want := "content"
+	if err := reflinkOver(src, dst); err != nil {
+		want = "present"
+	}
+	if got := readStart(t, dst, 7); got != want {
+		t.Errorf("destination holds %q, want %q", got, want)
 	}
 }

@@ -18,7 +18,7 @@ Drive is a React application. The kit does not edit its page: it changes what Dr
 | Dashboard, card "File Services" | `platform/ui/drive/dashboard/FileServices.js` | the lines S3 and iSCSI |
 | Dashboard, storage pool card | `platform/ui/drive/dashboard/StorageInfo.js` | the line "iSCSI Hosts" |
 | Dashboard, column of cards | `platform/ui/drive/dashboard/Dashboard.js` | the cards "iSCSI Throughput" and "LUNs & Snapshots" |
-| iSCSI, panel of a LUN | `platform/ui/drive/iscsi/EditLunPanel.js` | the identifier to copy, the snapshots and their schedule |
+| iSCSI, panel of a LUN | `platform/ui/drive/iscsi/EditLunPanel.js` | the identifier to copy, the snapshots (restore, revert, delete) and their schedule |
 | iSCSI, dialog "Remove LUN" | `platform/ui/drive/iscsi/RemoveLunDialog.js` | a warning about the snapshots |
 | iSCSI, editor of a Host Group | `platform/ui/drive/iscsi/HostGroupEditor.js` | CHAP |
 | `/drive/s3` | `platform/ui/pages/s3/` | the S3 page |

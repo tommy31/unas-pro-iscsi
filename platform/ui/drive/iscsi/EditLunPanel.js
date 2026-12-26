@@ -5,8 +5,8 @@
 // Adds: a line "ID" with the identifier of the LUN, which stays when the LUN is renamed, and a button
 // that copies it; and two cards, made of the card and of the list of properties of the panel itself:
 // "Snapshots", the space the snapshots take, their schedule (edited in an inline editor of Drive) and
-// "Take Snapshot"; below it "Snapshot List", the snapshots of the LUN (restore as a new LUN, delete)
-// and "Delete All".
+// "Take Snapshot"; below it "Snapshot List", the snapshots of the LUN (restore as a new LUN, revert
+// the LUN to the snapshot, delete) and "Delete All".
 // Reads and writes: the snapshots, their schedule and their space, through the API of the kit.
 kit.override("drive/iscsi/EditLunPanel", function (drive) {
   var React = drive.React;
@@ -147,13 +147,28 @@ kit.override("drive/iscsi/EditLunPanel", function (drive) {
       return create("div", { key: header, "data-unas-kit": drive.id },
         create.apply(null, [props.Card, { header: header, isCollapsible: true, defaultIsOpen: true }].concat(inside)));
     }
-    // Returns a button that asks for a confirmation whose own button waits 5 seconds.
-    function removal(text, title, body, address) {
+    // Returns a button that asks for a confirmation whose own button waits 5 seconds, then sends
+    // the change. Properties of ask: text (of the button), confirm (of the button of the
+    // confirmation), title, body, method, address.
+    function confirmed(ask) {
       return create(ui.Countdown, {
-        buttonText: text, buttonColor: "danger", countSeconds: 5, title: title, body: body, confirmText: "Delete",
+        buttonText: ask.text, buttonColor: "danger", countSeconds: 5, title: ask.title, body: ask.body, confirmText: ask.confirm,
         isDisabledConfirm: change.busy,
-        onConfirm: function () { return change.run(function () { return drive.api.send("DELETE", address); }); },
+        onConfirm: function () { return change.run(function () { return drive.api.send(ask.method, ask.address); }); },
         onCancel: function () {},
+      });
+    }
+    // Returns the button that deletes what is at this address.
+    function removal(text, title, body, address) {
+      return confirmed({ text: text, confirm: "Delete", title: title, body: body, method: "DELETE", address: address });
+    }
+    // Returns the button that gives the LUN the data of a snapshot again. The NAS refuses while a
+    // host is connected, and keeps what the LUN held as a new snapshot.
+    function revert(day, address) {
+      return confirmed({
+        text: "Revert", confirm: "Revert", title: "Revert LUN", method: "POST", address: address + "/revert",
+        body: "The data of " + props.lun.name + " is replaced by the data it held on " + day + ". What it holds now is kept as a new snapshot. " +
+          "Unmount and disconnect the LUN on every host first, and keep it so until the revert is done.",
       });
     }
     if (loaded.failed) return card("Snapshots", create(ui.Text, { variant: "body-secondary" }, loaded.failed));
@@ -171,6 +186,7 @@ kit.override("drive/iscsi/EditLunPanel", function (drive) {
         value: create(ui.Row, { gap: "8px" },
           own[snapshot.id] === undefined ? null : create(ui.Text, { variant: "body-secondary" }, sizeText(own[snapshot.id])),
           create(ui.Link, { isDisabled: change.busy, onClick: function () { opened[1](snapshot.id); } }, "Restore"),
+          revert(day, path + "snapshots/" + snapshot.id),
           removal("Delete", "Delete Snapshot", "The snapshot of " + props.lun.name + " taken on " + day + " is deleted. This cannot be undone.", path + "snapshots/" + snapshot.id)),
         extraContent: opened[0] === snapshot.id ? create(Restore, {
           path: path + "snapshots/" + snapshot.id, name: props.lun.name + "-restored", onClose: close, onDone: refresh,
