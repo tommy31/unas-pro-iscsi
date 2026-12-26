@@ -1,5 +1,5 @@
-// Piece of the backup page: its address, and how it writes a size, a date, a schedule and the state of a task.
-// Address of the page: /drive/lun-backups, and any address under it (the same list).
+// Piece of the backup page: its address, and how it writes a size, a date, a schedule, the destination and the state of a task.
+// Address of the page: /drive/lun-backups, and the addresses under it (the screen of a task).
 // Used by: every file of pages/backup/ that writes one of these.
 kit.define("pages/backup/BackupTexts", function () {
   var HOME = "/lun-backups";
@@ -39,6 +39,11 @@ kit.define("pages/backup/BackupTexts", function () {
     return (task.frequency === "daily" ? "Every day" : "Every " + WEEKDAYS[task.weekday]) + at;
   }
 
+  // Writes where the copies of a task go: its shared drive, then its folder when it has one.
+  function place(task) {
+    return task.share + (task.folder ? "/" + task.folder : "");
+  }
+
   // Returns the state of a task: "running" while it copies, else how its last run ended, else "never".
   function stateOf(task) {
     if (task.running) return "running";
@@ -52,5 +57,5 @@ kit.define("pages/backup/BackupTexts", function () {
     return STATES[state].name + (task.last ? " (" + moment(task.last.at) + ")" : "");
   }
 
-  return { HOME: HOME, WEEKDAYS: WEEKDAYS, STATES: STATES, two: two, size: size, moment: moment, schedule: schedule, stateOf: stateOf, status: status };
+  return { HOME: HOME, WEEKDAYS: WEEKDAYS, STATES: STATES, two: two, size: size, moment: moment, schedule: schedule, place: place, stateOf: stateOf, status: status };
 });

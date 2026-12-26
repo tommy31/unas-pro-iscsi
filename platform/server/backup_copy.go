@@ -154,39 +154,6 @@ func (b *backups) deliver(ctx context.Context, job *backupJob, t backupTask, pla
 	return err
 }
 
-// makeSharedDirs creates dir under the files of a shared drive, level by
-// level, and returns the group of the shared drive. A level it creates gets
-// that group, so that Drive and its users reach it. A level that is not a
-// plain directory is refused: a link could lead outside the shared drive.
-func makeSharedDirs(data, dir string) (int, error) {
-	var root syscall.Stat_t
-	if err := syscall.Stat(data, &root); err != nil {
-		return 0, fmt.Errorf("shared drive %s: %w", data, err)
-	}
-	gid := int(root.Gid)
-	rel, err := filepath.Rel(data, dir)
-	if err != nil || strings.HasPrefix(rel, "..") {
-		return 0, fmt.Errorf("folder %s is outside the shared drive", dir)
-	}
-	path := data
-	for _, level := range strings.Split(rel, string(filepath.Separator)) {
-		path = filepath.Join(path, level)
-		err := os.Mkdir(path, backupDirMode)
-		if err == nil {
-			err = shareFile(path, gid)
-		} else if errors.Is(err, os.ErrExist) {
-			err = nil
-		}
-		if err != nil {
-			return 0, fmt.Errorf("folder %s: %w", path, err)
-		}
-		if info, err := os.Lstat(path); err != nil || !info.IsDir() {
-			return 0, fmt.Errorf("folder %s is not a directory", path)
-		}
-	}
-	return gid, nil
-}
-
 // shareFile gives a file or a directory the group of the shared drive and
 // lets that group write it, whatever the mask of the service.
 func shareFile(path string, gid int) error {

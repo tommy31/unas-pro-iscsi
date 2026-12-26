@@ -13,7 +13,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -23,6 +22,7 @@ const (
 	backupTasksRoute   = apiPrefix + "ext/backup-tasks"
 	backupTaskRoute    = backupTasksRoute + "/{id}"
 	backupSharesRoute  = apiPrefix + "ext/backup-destinations"
+	backupFoldersRoute = apiPrefix + "ext/backup-folders"
 	backupCopiesRoute  = apiPrefix + "ext/backup-copies"
 	backupTasksFile    = ".backup-tasks.json"
 	backupSidecarExt   = ".json"
@@ -32,7 +32,6 @@ const (
 	backupSuccessful   = "successful"
 	backupFailed       = "failed"
 	backupCancelled    = "cancelled"
-	shareDataDir       = ".data"
 	backupDirMode      = 0o770
 	backupFileMode     = 0o660
 	backupCopyDeadline = 24 * time.Hour
@@ -128,6 +127,7 @@ type backups struct {
 func (b *backups) routes(mux *http.ServeMux) {
 	wr := b.wr
 	mux.HandleFunc("GET "+backupSharesRoute, b.locked(b.listShares))
+	mux.HandleFunc("GET "+backupFoldersRoute, b.listFolders)
 	mux.HandleFunc("GET "+backupTasksRoute, b.locked(b.listTasks))
 	mux.HandleFunc("POST "+backupTasksRoute, wr.handle(b.createTask))
 	mux.HandleFunc("PATCH "+backupTaskRoute, wr.handle(b.updateTask))
@@ -194,33 +194,6 @@ func (b *backups) saveTasks(tasks map[string]backupTask) error {
 	return nil
 }
 
-// shares lists the Drive shared drives: the directories that hold files.
-func (b *backups) shares() ([]string, error) {
-	entries, err := os.ReadDir(b.sharesDir)
-	if err != nil {
-		return nil, fmt.Errorf("list the shared drives: %w", err)
-	}
-	names := []string{}
-	for _, e := range entries {
-		if !e.IsDir() || !s3SharePattern.MatchString(e.Name()) {
-			continue
-		}
-		if info, err := os.Stat(filepath.Join(b.sharesDir, e.Name(), shareDataDir)); err == nil && info.IsDir() {
-			names = append(names, e.Name())
-		}
-	}
-	return names, nil
-}
-
-// listShares answers GET /ext/backup-destinations.
-func (b *backups) listShares() (any, error) {
-	names, err := b.shares()
-	if err != nil {
-		return nil, err
-	}
-	return map[string][]string{"shares": names}, nil
-}
-
 // describe returns a task as the page reads it.
 func (b *backups) describe(t backupTask) backupTaskJSON {
 	doc := backupTaskJSON{backupTask: t}
@@ -264,29 +237,6 @@ func (b *backups) checkTask(t backupTask) (string, error) {
 	}
 	lun, err := b.wr.lunInDir(t.LunID)
 	return lun.Name, err
-}
-
-// folder returns the directory of a folder of a shared drive, which may not
-// exist yet. The shared drive must exist, and the folder is a few plain
-// names: nothing hidden, nothing that climbs.
-func (b *backups) folder(share, folder string) (string, error) {
-	parts := strings.Split(folder, "/")
-	if len(parts) > maxFolderDepth {
-		return "", badRequest("folder: %d levels at most", maxFolderDepth)
-	}
-	for _, part := range parts {
-		if !lunNamePattern.MatchString(part) {
-			return "", badRequest("folder: each level is 1 to 63 letters, digits, '_', '.' or '-', starting with a letter or digit")
-		}
-	}
-	names, err := b.shares()
-	if err != nil {
-		return "", err
-	}
-	if !contains(names, share) {
-		return "", badRequest("share: no shared drive named %q", share)
-	}
-	return filepath.Join(b.sharesDir, share, shareDataDir, filepath.FromSlash(folder)), nil
 }
 
 // newBackupID returns a random task identifier.

@@ -70,33 +70,6 @@ func (b *backups) restoreState() *restoreJSON {
 	return &doc
 }
 
-// regularFile returns what a path of a shared drive holds, when it is a
-// plain file reached through plain directories. A link is refused: it could
-// name a file outside the shared drive.
-func regularFile(data, path string) (os.FileInfo, error) {
-	rel, err := filepath.Rel(data, path)
-	if err != nil || strings.HasPrefix(rel, "..") {
-		return nil, fmt.Errorf("%s is outside the shared drive", path)
-	}
-	levels := strings.Split(rel, string(filepath.Separator))
-	at := data
-	for i, level := range levels {
-		at = filepath.Join(at, level)
-		info, err := os.Lstat(at)
-		if err != nil {
-			return nil, err
-		}
-		last := i == len(levels)-1
-		if (last && !info.Mode().IsRegular()) || (!last && !info.IsDir()) {
-			return nil, fmt.Errorf("%s is not a plain file in plain folders", path)
-		}
-		if last {
-			return info, nil
-		}
-	}
-	return nil, fmt.Errorf("%s names no file", path)
-}
-
 // copiesIn lists the copies of one LUN in its directory, oldest first.
 func copiesIn(data, dir, lun string) ([]backupCopyJSON, error) {
 	entries, err := os.ReadDir(dir)

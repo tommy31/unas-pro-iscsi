@@ -1,5 +1,6 @@
 // Tests of pages/backup/: the page of the backup tasks of the LUNs, its table and its filters, the side
-// panel of a task with its copies, the editor that creates or edits a task, and the restore of a copy.
+// panel of a task with its copies, the screen of three columns that creates or edits a task, and the
+// restore of a copy.
 // Usage: see tests/stand-ins.js.
 "use strict";
 
@@ -38,12 +39,12 @@ function answers(changes = {}) {
   };
 }
 
-// Opens the backup page on a NAS with these answers.
-async function openBackup(given = answers()) {
+// Opens the backup page on a NAS with these answers, at the list or at this address under it.
+async function openBackup(given = answers(), under = "") {
   restore();
   const server = nas(given);
   const { state, errors } = load({ nas: server });
-  const renderer = await open("/lun-backups", STOCK);
+  const renderer = await open("/lun-backups" + under, STOCK);
   return { renderer, server, state, errors };
 }
 
@@ -59,9 +60,9 @@ function panel(renderer) {
   return found[0];
 }
 
-// Returns the field of the side panel with this label.
+// Returns the field of the screen of a task with this label.
 function field(renderer, label) {
-  const found = panel(renderer).findAll((node) => node.type === "label" && drawnText(node).startsWith(label) && node.findAllByType("input").some((input) => input.props.type !== "radio"));
+  const found = renderer.root.findByType("article").findAll((node) => node.type === "label" && drawnText(node).startsWith(label) && node.findAllByType("input").some((input) => input.props.type !== "radio"));
   assert.equal(found.length, 1, "one field named " + label);
   return found[0].findByType("input");
 }
@@ -97,9 +98,6 @@ test("a NAS without a task says what a task is, and one that does not list them 
   assert.deepEqual(alerts(failing.renderer), ["danger: The backup tasks are not listed: ext/backup-tasks answers HTTP 500"]);
   const absent = await openBackup(answers({ [TASKS]: undefined }));
   assert.deepEqual(alerts(absent.renderer), ["danger: The backup tasks are not listed: the kit on this NAS has no backup task"]);
-  const blind = await openBackup(answers({ "ext/backup-destinations": { status: 500, body: {} } }));
-  assert.deepEqual(alerts(blind.renderer), ["warning: A task cannot be created: ext/backup-destinations answers HTTP 500"]);
-  assert.equal(one(blind.renderer, "button", "Create Backup Task").props.disabled, true);
 });
 
 test("the search and the group Status keep the tasks that match, and Clear Filters shows them all again", async () => {
@@ -143,58 +141,139 @@ test("a run the NAS refuses shows its message, and a task that copies tells how 
   await TestRenderer.act(async () => { renderer.unmount(); });
 });
 
-test("Create Backup Task opens the editor, which creates the task once every field is valid", async () => {
-  const created = { ...MANUAL, id: "cccccccccccccccc", name: "Hourly web" };
-  const { renderer, server } = await openBackup(answers({ ["POST " + TASKS]: ok(created) }));
+// Returns the answers of a NAS whose shared drive Sauvegarde holds the folder luns, which holds hourly.
+function withFolders(changes = {}) {
+  return answers({
+    "ext/backup-folders?share=Sauvegarde&folder=": ok({ folders: ["luns", "photos"] }),
+    "ext/backup-folders?share=Sauvegarde&folder=luns": ok({ folders: ["hourly"] }),
+    ...changes,
+  });
+}
+
+// Returns the tree of the destination folders.
+function tree(renderer) {
+  return renderer.root.find((node) => node.type === "div" && node.props["aria-label"] === "Destination folders");
+}
+
+// Returns the square that opens or closes a line of the tree.
+function square(renderer, name) {
+  return tree(renderer).find((node) => node.type === "div" && node.props.role === "button" && node.props["aria-label"] === name);
+}
+
+test("Create Backup Task opens the screen of three columns, where only Local Backup can be chosen", async () => {
+  const { renderer, errors } = await openBackup();
   await press(one(renderer, "button", "Create Backup Task"));
-  assert.match(drawnText(panel(renderer)), /^Create Backup Task Name\* LUN\* db web Shared Drive\* Sauvegarde Photos Folder\* .* Schedule Frequency Off Every Hour Every Day Every Week Copies to Keep/);
-  const create = () => within(panel(renderer), "button", "Create");
-  assert.equal(create().props.disabled, true);
-  await type(field(renderer, "Name*"), "Hourly web");
-  await press(radio(renderer, "lun-lun-2"));
+  assert.match(pageText(renderer), /^Create Cancel Off-Site Backup Local Backup Copy a LUN to a folder of a shared drive of this NAS, for a fast and reliable recovery\. LUN Shared Drive Schedule Protected Cloud Backup Added by unas-pro-kit, not by Ubiquiti\. Source This NAS Select LUN to Back Up db web Destination This NAS Destination Select a destination folder Select Destination Folder \+ Sauvegarde \+ Photos Select Cancel Copies to Keep/);
+  assert.equal(one(renderer, "input", "Task Name").props.placeholder, "Enter Task Name");
+  assert.equal(radio(renderer, "type-local").props.checked, true);
+  const pale = renderer.root.findAll((node) => node.type === "div" && node.props["aria-disabled"] === true);
+  assert.deepEqual(pale.map(drawnText), ["Off-Site Backup", "Protected Cloud Backup"]);
+  assert.equal(pale[0].props.title, "A LUN is only copied to this NAS.");
+  assert.equal(tags(renderer, "tr").length, 0, "the list is out");
+  assert.ok(marks(renderer).includes("pages/backup/TaskEditor") && marks(renderer).includes("pages/backup/FolderPicker"));
+  await press(renderer.root.findAll((node) => node.type === "button" && drawnText(node) === "Cancel")[0]);
+  assert.equal(lines(renderer).length, 3, "Cancel shows the list again");
+  assert.deepEqual(errors, []);
+});
+
+test("Create can always be pressed: it shows what is missing, then creates the task and shows the list", async () => {
+  const created = { ...MANUAL, id: "cccccccccccccccc", name: "Hourly web" };
+  const { renderer, server } = await openBackup(withFolders({ ["POST " + TASKS]: ok(created) }), "/new");
+  const create = () => one(renderer, "button", "Create");
   assert.equal(create().props.disabled, false);
-  await type(field(renderer, "Folder*"), "../etc");
-  assert.equal(create().props.disabled, true);
-  await type(field(renderer, "Folder*"), "luns/hourly");
+  await press(create());
+  assert.deepEqual(server.sent, []);
+  assert.match(pageText(renderer), /Enter a task name\. .* Select 1 LUN .* Select a destination folder Select Destination Folder Select a destination folder/);
+  await type(one(renderer, "input", "Task Name"), "Hourly web");
+  await press(radio(renderer, "lun-lun-2"));
+  assert.doesNotMatch(pageText(renderer), /Enter a task name|Select 1 LUN/);
+
+  assert.equal(within(tree(renderer), "button", "Select").props.disabled, true);
+  await press(square(renderer, "Open Sauvegarde"));
+  await press(square(renderer, "Open Sauvegarde/luns"));
+  assert.match(drawnText(tree(renderer)), /^\u2212 Sauvegarde \u2212 luns \+ hourly \+ photos \+ Photos Select Cancel$/);
+  await press(square(renderer, "Close Sauvegarde/luns"));
+  assert.match(drawnText(tree(renderer)), /^\u2212 Sauvegarde \+ luns \+ photos \+ Photos Select Cancel$/);
+  await press(square(renderer, "Open Sauvegarde/luns"));
+  await press(radio(renderer, "folder-Sauvegarde/luns/hourly"));
+  await press(within(tree(renderer), "button", "Select"));
+  assert.match(pageText(renderer), /Destination Sauvegarde\/luns\/hourly Select Destination Folder Copies to Keep .* The copies go to Sauvegarde\/luns\/hourly\/web\.$/);
+
+  await TestRenderer.act(async () => { renderer.root.find((node) => node.type === "input" && node.props.id === "unas-kit-backup-schedule").props.onChange(); });
+  assert.deepEqual(alerts(renderer), ["info: This task will occur every day at 00:00."]);
   await press(radio(renderer, "frequency-hourly"));
   await type(field(renderer, "Minute of the Hour"), "75");
-  assert.equal(create().props.disabled, true);
+  await press(create());
+  assert.deepEqual(server.sent, [], "a minute that is wrong keeps the task from being created");
   await type(field(renderer, "Minute of the Hour"), "15");
+  assert.deepEqual(alerts(renderer), ["info: This task will occur every hour at minute 15."]);
   await type(field(renderer, "Copies to Keep"), "24");
   await press(create());
   assert.deepEqual(server.sent, [{
     method: "POST", path: TASKS, token: "token-of-the-session",
     body: { name: "Hourly web", lunId: "lun-2", share: "Sauvegarde", folder: "luns/hourly", keep: 24, enabled: true, frequency: "hourly", weekday: 0, hour: 0, minute: 15 },
   }]);
+  assert.equal(lines(renderer).length, 3, "the list is back");
 });
 
-test("Edit opens the editor on the task, saves it whole, and shows a refusal of the NAS", async () => {
+test("the tree takes a shared drive itself as the destination, and says why the folders of a line are not listed", async () => {
+  const { renderer, server } = await openBackup(withFolders({ "ext/backup-folders?share=Photos&folder=": { status: 500, body: {} }, ["POST " + TASKS]: ok(MANUAL) }), "/new");
+  await press(square(renderer, "Open Photos"));
+  assert.match(drawnText(tree(renderer)), /\u2212 Photos Not listed: ext\/backup-folders\?share=Photos&folder= answers HTTP 500/);
+  await press(radio(renderer, "folder-Photos"));
+  await press(within(tree(renderer), "button", "Select"));
+  assert.match(pageText(renderer), /Destination Photos Select Destination Folder Copies to Keep/);
+  await press(one(renderer, "a", "Select Destination Folder"));
+  assert.equal(radio(renderer, "folder-Photos").props.checked, true, "the tree opens on the chosen place");
+  await press(within(tree(renderer), "button", "Cancel"));
+  await type(one(renderer, "input", "Task Name"), "Web by hand");
+  await press(radio(renderer, "lun-lun-1"));
+  await press(one(renderer, "button", "Create"));
+  assert.deepEqual(server.sent[0].body, { name: "Web by hand", lunId: "lun-1", share: "Photos", folder: "", keep: 7, enabled: false, frequency: "daily", weekday: 0, hour: 0, minute: 0 });
+});
+
+test("Edit opens the screen on the task, saves it whole, and shows a refusal of the NAS", async () => {
   const saved = { ...NIGHTLY, frequency: "weekly", weekday: 3 };
   const { renderer, server } = await openBackup(answers({ ["PATCH " + TASKS + "/" + NIGHTLY.id]: (body) => (body.keep === 1 ? refused(400, "the LUN is gone") : ok(saved)) }));
   await press(tags(renderer, "tr")[1]);
   await press(within(panel(renderer), "a", "Edit"));
-  assert.match(drawnText(panel(renderer)), /^Edit Backup Task /);
-  assert.equal(field(renderer, "Name*").props.value, "Nightly db");
-  assert.equal(field(renderer, "Time on the Clock").props.value, "02:30");
+  assert.equal(one(renderer, "input", "Task Name").props.value, "Nightly db");
+  assert.equal(field(renderer, "Time").props.value, "02:30");
+  assert.match(pageText(renderer), /Destination Sauvegarde\/lun-backups Select Destination Folder Copies to Keep/);
   await press(radio(renderer, "frequency-weekly"));
   await press(radio(renderer, "weekday-3"));
-  await type(field(renderer, "Time on the Clock"), "25:00");
-  assert.equal(within(panel(renderer), "button", "Save").props.disabled, true);
-  await type(field(renderer, "Time on the Clock"), "04:05");
+  await type(field(renderer, "Time"), "25:00");
+  await press(one(renderer, "button", "Save"));
+  assert.deepEqual(server.sent, []);
+  await type(field(renderer, "Time"), "04:05");
+  assert.deepEqual(alerts(renderer), ["info: This task will occur every Wednesday at 04:05."]);
   await type(field(renderer, "Copies to Keep"), "1");
-  await press(within(panel(renderer), "button", "Save"));
-  assert.match(drawnText(panel(renderer)), /the LUN is gone/);
+  await press(one(renderer, "button", "Save"));
+  assert.deepEqual(alerts(renderer)[0], "danger: the LUN is gone");
   await type(field(renderer, "Copies to Keep"), "3");
-  await press(within(panel(renderer), "button", "Save"));
+  await press(one(renderer, "button", "Save"));
   assert.deepEqual(server.sent[1].body, { name: "Nightly db", lunId: "lun-1", share: "Sauvegarde", folder: "lun-backups", keep: 3, enabled: true, frequency: "weekly", weekday: 3, hour: 4, minute: 5 });
+  assert.equal(lines(renderer).length, 3, "the list is back");
   await press(tags(renderer, "tr")[1]);
   await press(within(panel(renderer), "a", "Edit"));
-  await press(radio(renderer, "frequency-off"));
-  await press(within(panel(renderer), "button", "Save"));
+  await TestRenderer.act(async () => { renderer.root.find((node) => node.type === "input" && node.props.id === "unas-kit-backup-schedule").props.onChange(); });
+  await press(one(renderer, "button", "Save"));
   assert.deepEqual(server.sent[2].body, { name: "Nightly db", lunId: "lun-1", share: "Sauvegarde", folder: "lun-backups", keep: 7, enabled: false, frequency: "daily", weekday: 0, hour: 2, minute: 30 });
-  await press(within(panel(renderer), "a", "Edit"));
-  await press(within(panel(renderer), "button", "Cancel"));
-  assert.equal(tags(renderer, "aside").filter((node) => node.props["data-side"] === "panel").length, 0);
+});
+
+test("the screen of a task says why it cannot be shown: what the NAS does not list, a task that is gone, nothing to choose from", async () => {
+  const blind = await openBackup(answers({ "ext/backup-destinations": { status: 500, body: {} } }), "/new");
+  assert.deepEqual(alerts(blind.renderer), ["danger: A task cannot be created: ext/backup-destinations answers HTTP 500"]);
+  await press(one(blind.renderer, "a", "Back to the backup tasks"));
+  assert.equal(lines(blind.renderer).length, 3);
+  const old = await openBackup(answers({ luns: undefined }), "/edit/" + NIGHTLY.id);
+  assert.deepEqual(alerts(old.renderer), ["danger: A task cannot be edited: the kit on this NAS does not list its LUNs, its shared drives or its backup tasks"]);
+  const gone = await openBackup(answers(), "/edit/dddddddddddddddd");
+  assert.match(pageText(gone.renderer), /^Edit Backup Task This address names no backup task\. Back to the backup tasks$/);
+  const bare = await openBackup(answers({ luns: ok({ luns: [] }), "ext/backup-destinations": ok({ shares: [] }) }), "/new");
+  assert.match(pageText(bare.renderer), /This NAS has no LUN\. Create one in iSCSI first\. .* This NAS has no shared drive\. Create one in Drive first\./);
+  const other = await openBackup(answers(), "/elsewhere");
+  assert.equal(lines(other.renderer).length, 3, "any other address under the page shows the list");
 });
 
 test("Restore asks the name of the new LUN, then the NAS for a LUN made of the copy", async () => {

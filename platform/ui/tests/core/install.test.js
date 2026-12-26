@@ -14,6 +14,7 @@ test("the state has one line for each file of pages/ and drive/, in the order of
     "pages/backup/BackupIcon piece true",
     "pages/backup/BackupPage page true",
     "pages/backup/BackupTexts piece true",
+    "pages/backup/FolderPicker piece true",
     "pages/backup/TaskDetails piece true",
     "pages/backup/TaskEditor piece true",
     "pages/s3/BucketBrowser piece true",
@@ -86,7 +87,7 @@ test("a Drive that never runs leaves React as it is", () => {
   const { state, errors } = load({ chunks: null });
   assert.deepEqual({ installed: state.installed, waiting: state.waiting, error: state.error }, { installed: false, waiting: true, error: "" });
   assert.equal(React.createElement, ORIGINAL.createElement);
-  assert.deepEqual(Object.values(state.files).map((file) => file.on), new Array(53).fill(false));
+  assert.deepEqual(Object.values(state.files).map((file) => file.on), new Array(54).fill(false));
   assert.deepEqual(errors, []);
 });
 

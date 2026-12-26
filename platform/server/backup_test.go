@@ -208,7 +208,7 @@ func TestBackupTaskRefusals(t *testing.T) {
 		{"bad name", http.MethodPost, backupTasksPath, with("Nightly db1", "../x"), nil, http.StatusBadRequest},
 		{"folder that climbs", http.MethodPost, backupTasksPath, with("luns/nightly", "luns/../.."), nil, http.StatusBadRequest},
 		{"hidden folder", http.MethodPost, backupTasksPath, with("luns/nightly", ".trashcan"), nil, http.StatusBadRequest},
-		{"empty folder", http.MethodPost, backupTasksPath, with("luns/nightly", ""), nil, http.StatusBadRequest},
+		{"folder that ends with a slash", http.MethodPost, backupTasksPath, with("luns/nightly", "luns/"), nil, http.StatusBadRequest},
 		{"folder too deep", http.MethodPost, backupTasksPath, with("luns/nightly", "a/b/c/d/e"), nil, http.StatusBadRequest},
 		{"unknown share", http.MethodPost, backupTasksPath, with(testShare, "homes"), nil, http.StatusBadRequest},
 		{"hidden share", http.MethodPost, backupTasksPath, with(testShare, ".temp"), nil, http.StatusBadRequest},
@@ -382,6 +382,62 @@ func TestBackupTaskChanges(t *testing.T) {
 	}
 	if len(s.tasks(t)) != 0 || len(s.copies(t)) != 2 {
 		t.Errorf("after the deletion: tasks %v, copies %v, want no task and the copy kept", s.tasks(t), s.copies(t))
+	}
+}
+
+// TestBackupToTheDriveItself checks that a task without a folder copies the
+// LUN to the shared drive itself, under the name of the LUN, and that its
+// copies are listed there.
+func TestBackupToTheDriveItself(t *testing.T) {
+	s := newBackupSetup(t)
+	s.run(t, s.task(t, strings.Replace(backupBody, "luns/nightly", "", 1)))
+	entries, err := os.ReadDir(filepath.Join(s.shares, testShare, shareDataDir, "db1"))
+	if err != nil || len(entries) != 2 {
+		t.Fatalf("copies in the drive itself: %v %v, want the image and what describes it", entries, err)
+	}
+	status, answer := s.send(t, http.MethodGet, "ext/backup-copies?share="+testShare+"&folder=", "", nil)
+	if status != http.StatusOK || !strings.Contains(answer, `"lun":"db1"`) {
+		t.Errorf("copies listed in the drive itself: got %d %s", status, answer)
+	}
+}
+
+// TestBackupFolders checks the folders proposed as a destination: the plain
+// folders a task can name, in the drive or in one of its folders.
+func TestBackupFolders(t *testing.T) {
+	s := newBackupSetup(t)
+	data := filepath.Join(s.shares, testShare, shareDataDir)
+	for _, dir := range []string{"luns/nightly", "luns/with space", "photos", ".hidden", "a/b/c/d"} {
+		if err := os.MkdirAll(filepath.Join(data, dir), 0o750); err != nil {
+			t.Fatal(err)
+		}
+	}
+	put(t, filepath.Join(data, "luns", "file.txt"), "x")
+	if err := os.Symlink(t.TempDir(), filepath.Join(data, "link")); err != nil {
+		t.Fatal(err)
+	}
+	for query, want := range map[string]string{
+		"share=" + testShare:                     `{"folders":["a","luns","photos"]}`,
+		"share=" + testShare + "&folder=luns":    `{"folders":["nightly"]}`,
+		"share=" + testShare + "&folder=absent":  `{"folders":[]}`,
+		"share=" + testShare + "&folder=link":    `{"folders":[]}`,
+		"share=" + testShare + "&folder=a/b/c":   `{"folders":["d"]}`,
+		"share=" + testShare + "&folder=a/b/c/d": `{"folders":[]}`,
+	} {
+		if status, answer := s.send(t, http.MethodGet, "ext/backup-folders?"+query, "", nil); status != http.StatusOK || answer != want {
+			t.Errorf("folders of %s: got %d %s, want %s", query, status, answer, want)
+		}
+	}
+	for _, query := range []string{"share=nowhere", "share=" + testShare + "&folder=../etc", "share=" + testShare + "&folder=a/b/c/d/e", "share=" + testShare + "&folder=a//b", "share=" + testShare + "&folder=/a"} {
+		if status, _ := s.send(t, http.MethodGet, "ext/backup-folders?"+query, "", nil); status != http.StatusBadRequest {
+			t.Errorf("folders of %s: got %d, want 400", query, status)
+		}
+	}
+	if err := os.Chmod(filepath.Join(data, "photos"), 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(filepath.Join(data, "photos"), 0o750) })
+	if status, _ := s.send(t, http.MethodGet, "ext/backup-folders?share="+testShare+"&folder=photos", "", nil); status != http.StatusInternalServerError && os.Getuid() != 0 {
+		t.Errorf("folders of an unreadable folder: got %d, want 500", status)
 	}
 }
 

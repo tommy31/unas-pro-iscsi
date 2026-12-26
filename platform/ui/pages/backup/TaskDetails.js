@@ -29,7 +29,7 @@ kit.define("pages/backup/TaskDetails", function (drive) {
   function linesOf(task) {
     var lines = [
       { label: "LUN", value: task.lunName },
-      { label: "Destination", value: task.share + "/" + task.folder + "/" + task.lunName },
+      { label: "Destination", value: texts.place(task) + "/" + task.lunName },
       { label: "Schedule", value: texts.schedule(task) },
       { label: "Copies Kept", value: String(task.keep) },
       { label: "Status", value: texts.status(task) },

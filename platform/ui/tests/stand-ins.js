@@ -373,7 +373,7 @@ Object.assign(MODULES, {
   },
   90104: function (module) {
     const TextInput = (props) => host("label", null, props.label,
-      host("input", { value: props.value, "aria-invalid": props.isInvalid, onChange: props.onChange }), props.helpMessage ? host("small", null, props.helpMessage) : null);
+      host("input", { value: props.value, "aria-label": props["aria-label"], placeholder: props.placeholder, "aria-invalid": props.isInvalid, onChange: props.onChange }), props.helpMessage ? host("small", null, props.helpMessage) : null);
     TextInput.displayName="TextInput_Default";
     module.exports = { ea: TextInput };
   },
