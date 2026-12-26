@@ -63,6 +63,8 @@ Data:
 - A restored LUN keeps the file system identifier (UUID) of the original. Do not mount both on the same host without changing it.
 - Deleting a LUN erases its image file, with no recycle bin. Its snapshots and its snapshot schedule are deleted with it: restore a snapshot as a new LUN first to keep its data.
 - Thin LUNs and snapshots share the pool with Drive and can fill it. A snapshot is refused when the free space is lower than the data it shares, but nothing is reserved.
+- A backup task copies a LUN, as it is when the task runs, to a folder of a Drive shared drive: `<folder>/<LUN name>/<date>.img`, a raw image that any Linux host mounts, with a `.json` file that describes it. The copy is a full one: it takes the space the LUN uses, and stays on the same pool until Drive, or you, copy the folder elsewhere. The oldest copies beyond those the task keeps are deleted.
+- The service writes in the shared drives as a member of the group of Drive. One copy runs at a time; a copy that is cancelled, or cut by a restart, leaves no file.
 - A LUN with snapshots fragments: each block it shares is written elsewhere at its first overwrite.
 
 Limits:
@@ -89,6 +91,10 @@ API, under `/proxy/drive/api/v2/iscsi/`. Every call needs the UniFi OS session; 
 | `ext/luns/{id}/snapshots/{snapshot}/revert` | `POST` | none; answers `{"kept"}`, the snapshot of what the LUN held |
 | `ext/luns/{id}/snapshot-schedule` | `GET`, `PATCH` | `{"enabled", "frequency", "weekday", "hour", "minute", "keep"}` |
 | `ext/luns/{id}/snapshot-usage` | `GET` | |
+| `ext/backup-destinations` | `GET` | the Drive shared drives a backup task can copy to |
+| `ext/backup-tasks` | `GET`, `POST` | `{"name", "lunId", "share", "folder", "enabled", "frequency", "weekday", "hour", "minute", "keep"}` |
+| `ext/backup-tasks/{id}` | `PATCH` (the whole task again), `DELETE` (the copies stay) | as above |
+| `ext/backup-tasks/{id}/run`, `ext/backup-tasks/{id}/cancel` | `POST` | none; `run` answers at once, the list tells the progress and the result |
 | `ext/metrics?range=1h\|1d\|1w` | `GET` | `range` chooses the throughput and defaults to `1h` |
 
 Tests, in disposable containers, from the root of the repository:

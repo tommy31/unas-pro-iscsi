@@ -130,6 +130,7 @@ type writer struct {
 	overwrite func(src, dst string) error
 	free      func(dir string) (int64, error)
 	attempts  map[string]attempt
+	backups   *backups
 	mu        sync.Mutex
 }
 
@@ -146,6 +147,9 @@ func (wr *writer) routes(mux *http.ServeMux) {
 	mux.HandleFunc("DELETE "+apiPrefix+"host-groups/{id}", wr.handle(wr.deleteHostGroup))
 	mux.HandleFunc("PATCH "+chapRoute, wr.handle(wr.setCHAP))
 	wr.snapshotRoutes(mux)
+	if wr.backups != nil {
+		wr.backups.routes(mux)
+	}
 }
 
 // handle checks who asks, then applies the change alone. The journal keeps who
