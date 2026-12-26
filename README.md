@@ -17,6 +17,8 @@ Status: experimental. Supported hardware and versions: [Compatibility](docs/inst
 
 ![The iSCSI screen of UniFi Drive, listing five LUNs served by LIO](docs/images/drive-iscsi-luns.png)
 
+![The page "LUN Backup" in Drive, at /drive/lun-backups: the backup tasks of five LUNs and the side panel of one of them](docs/images/drive-lun-backup-task.png)
+
 ![The S3 page in Drive, at /drive/s3: the list of the buckets](docs/images/drive-s3-buckets.png)
 
 ![The page of a bucket in Drive: its objects in a table and its connection details](docs/images/drive-s3-bucket-files.png)
