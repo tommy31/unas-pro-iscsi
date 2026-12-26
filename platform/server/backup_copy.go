@@ -43,6 +43,10 @@ func (b *backups) start(t backupTask, slot time.Time) error {
 	if err != nil {
 		return err
 	}
+	folder, err := b.folder(t.Share, t.Folder)
+	if err != nil {
+		return err
+	}
 	data := filepath.Join(b.sharesDir, t.Share, shareDataDir)
 	if err := b.checkRoomIn(data, lun); err != nil {
 		return err
@@ -53,7 +57,7 @@ func (b *backups) start(t backupTask, slot time.Time) error {
 	place := backupPlace{
 		lun: lun, stamp: b.wr.now().UTC().Truncate(time.Second),
 		frozen: filepath.Join(snapshotsOf(lun), backupCloneID+t.ID+".img"),
-		dir:    filepath.Join(data, filepath.FromSlash(t.Folder), lun.Name),
+		dir:    filepath.Join(folder, lun.Name),
 	}
 	if err := b.freeze(place); err != nil {
 		return err

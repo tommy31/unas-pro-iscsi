@@ -496,3 +496,188 @@ func TestSharedDrivesDirectory(t *testing.T) {
 		t.Errorf("got %s, want the directory of the options", got)
 	}
 }
+
+const backupCopiesPath = "ext/backup-copies"
+
+// restoreBodyOf returns the body that restores the copy of db1 as db2.
+func restoreBodyOf(copy string) string {
+	return `{"share":"` + testShare + `","folder":"luns/nightly","lun":"db1","copy":"` + copy + `","name":"db2","hostGroupIds":[]}`
+}
+
+// copied is a service whose shared drive holds one copy of db1.
+func copied(t *testing.T) (backupSetup, string) {
+	t.Helper()
+	s := newBackupSetup(t)
+	s.run(t, s.task(t, backupBody))
+	return s, "20261224T120000Z.img"
+}
+
+// restoreOf returns the restore the list of the page tells.
+func (s backupSetup) restoreOf(t *testing.T) *restoreJSON {
+	t.Helper()
+	status, answer := s.send(t, http.MethodGet, backupTasksPath, "", nil)
+	var doc backupListJSON
+	if err := json.Unmarshal([]byte(answer), &doc); status != http.StatusOK || err != nil {
+		t.Fatalf("list: %d %s %v", status, answer, err)
+	}
+	return doc.Restore
+}
+
+// TestRestoreCopyAsANewLUN checks that a copy comes back as a LUN with the
+// data, the size and the cache setting of the LUN it was made of.
+func TestRestoreCopyAsANewLUN(t *testing.T) {
+	s, copy := copied(t)
+	writeStart(t, filepath.Join(s.lunDir, "db1.img"), "after!")
+	status, answer := s.send(t, http.MethodGet, backupCopiesPath+"?share="+testShare+"&folder=luns/nightly", "", nil)
+	if status != http.StatusOK || !strings.Contains(answer, `{"copies":[{"lun":"db1","copy":"`+copy+`","takenAt":"2026-12-24T12:00:00Z","sizeBytes":1000000000,`) {
+		t.Errorf("copies: got %d %s", status, answer)
+	}
+	if s.restoreOf(t) != nil {
+		t.Error("a restore is told before any was asked")
+	}
+	if status, answer := s.send(t, http.MethodPost, backupCopiesPath+"/restore", restoreBodyOf(copy), nil); status != http.StatusOK || !strings.Contains(answer, `"state":"running"`) {
+		t.Fatalf("restore: got %d %s", status, answer)
+	}
+	s.b.jobs.Wait()
+	if got := s.restoreOf(t); got == nil || got.State != backupSuccessful || got.Name != "db2" || got.Copy != "db1/"+copy || got.At == nil {
+		t.Errorf("restore after its end: %+v", got)
+	}
+	image := filepath.Join(s.lunDir, "db2.img")
+	if got := readStart(t, image, 6); got != "before" {
+		t.Errorf("restored LUN holds %q, want the data of the copy", got)
+	}
+	if info, err := os.Stat(image); err != nil || info.Mode().Perm() != lunImageMode || info.Size() != 1000000000 {
+		t.Errorf("restored image: %v %v, want mode 600 and the size of the LUN", err, info)
+	}
+	if s.lio.params["name"] != "db2" || s.lio.params["write_back"] != true || s.lio.params["size"] != int64(1000000000) {
+		t.Errorf("LUN created with %v", s.lio.params)
+	}
+	if status, answer := s.send(t, http.MethodGet, "luns", "", nil); !strings.Contains(answer, `"name":"db2"`) {
+		t.Errorf("LUNs after the restore: got %d %s", status, answer)
+	}
+}
+
+// TestRestoreCopyWithoutDescription checks that an image alone is restored,
+// with the write cache off.
+func TestRestoreCopyWithoutDescription(t *testing.T) {
+	s, copy := copied(t)
+	dir := filepath.Join(s.shares, testShare, shareDataDir, "luns", "nightly", "db1")
+	if err := os.Remove(filepath.Join(dir, strings.TrimSuffix(copy, ".img")+".json")); err != nil {
+		t.Fatal(err)
+	}
+	if status, answer := s.send(t, http.MethodPost, backupCopiesPath+"/restore", restoreBodyOf(copy), nil); status != http.StatusOK {
+		t.Fatalf("restore: got %d %s", status, answer)
+	}
+	s.b.jobs.Wait()
+	if got := s.restoreOf(t); got.State != backupSuccessful || s.lio.params["write_back"] != false {
+		t.Errorf("restore %+v with %v, want a LUN without write cache", got, s.lio.params)
+	}
+}
+
+// TestRestoreCopyRefusals checks every refused restore, and that it leaves
+// no image and no LUN.
+func TestRestoreCopyRefusals(t *testing.T) {
+	s, copy := copied(t)
+	dir := filepath.Join(s.shares, testShare, shareDataDir, "luns", "nightly", "db1")
+	if err := os.Symlink(filepath.Join(s.lunDir, "db1.img"), filepath.Join(dir, "20200101T000000Z.img")); err != nil {
+		t.Fatal(err)
+	}
+	put(t, filepath.Join(dir, "20210101T000000Z.img"), "short")
+	put(t, filepath.Join(dir, "20210101T000000Z.json"), `{"sizeBytes":4096}`)
+	with := func(old, new string) string { return strings.Replace(restoreBodyOf(copy), old, new, 1) }
+	cases := []struct {
+		name, method, path, body string
+		status                   int
+	}{
+		{"no body", http.MethodPost, backupCopiesPath + "/restore", "", http.StatusBadRequest},
+		{"bad name", http.MethodPost, backupCopiesPath + "/restore", with("db2", "../db2"), http.StatusBadRequest},
+		{"name of a LUN", http.MethodPost, backupCopiesPath + "/restore", with("db2", "db1"), http.StatusConflict},
+		{"unknown share", http.MethodPost, backupCopiesPath + "/restore", with(testShare, "homes"), http.StatusBadRequest},
+		{"folder that climbs", http.MethodPost, backupCopiesPath + "/restore", with("luns/nightly", ".."), http.StatusBadRequest},
+		{"LUN that climbs", http.MethodPost, backupCopiesPath + "/restore", with(`"lun":"db1"`, `"lun":".."`), http.StatusBadRequest},
+		{"copy that is no copy", http.MethodPost, backupCopiesPath + "/restore", with(copy, "notes.txt"), http.StatusBadRequest},
+		{"unknown copy", http.MethodPost, backupCopiesPath + "/restore", with(copy, "20190101T000000Z.img"), http.StatusNotFound},
+		{"copy that is a link", http.MethodPost, backupCopiesPath + "/restore", with(copy, "20200101T000000Z.img"), http.StatusConflict},
+		{"description of another image", http.MethodPost, backupCopiesPath + "/restore", with(copy, "20210101T000000Z.img"), http.StatusConflict},
+		{"unknown host group", http.MethodPost, backupCopiesPath + "/restore", with(`"hostGroupIds":[]`, `"hostGroupIds":["nope"]`), http.StatusBadRequest},
+		{"cancel without a restore", http.MethodPost, backupCopiesPath + "/restore/cancel", "", http.StatusConflict},
+		{"copies of an unknown share", http.MethodGet, backupCopiesPath + "?share=homes&folder=luns", "", http.StatusBadRequest},
+	}
+	for _, c := range cases {
+		if status, answer := s.send(t, c.method, c.path, c.body, nil); status != c.status {
+			t.Errorf("%s: got %d %s, want %d", c.name, status, answer, c.status)
+		}
+	}
+	s.wr.free = func(string) (int64, error) { return 1, nil }
+	if status, answer := s.send(t, http.MethodPost, backupCopiesPath+"/restore", restoreBodyOf(copy), nil); status != http.StatusConflict || !strings.Contains(answer, "free space") {
+		t.Errorf("restore on a full volume: got %d %s, want 409", status, answer)
+	}
+	s.b.jobs.Wait()
+	if !reflect.DeepEqual(s.images(t), []string{snapshotDir, "db1.img"}) || s.restoreOf(t) != nil || len(s.lio.ops) != 1 {
+		t.Errorf("a refused restore left %v, told %+v, sent %v", s.images(t), s.restoreOf(t), s.lio.ops)
+	}
+	status, answer := s.send(t, http.MethodGet, backupCopiesPath+"?share="+testShare+"&folder=luns/nightly", "", nil)
+	if status != http.StatusOK || strings.Contains(answer, "20200101") || strings.Count(answer, `"copy"`) != 2 {
+		t.Errorf("copies: got %d %s, want the two images and not the link", status, answer)
+	}
+	if status, answer := s.send(t, http.MethodGet, backupCopiesPath+"?share="+testShare+"&folder=empty", "", nil); status != http.StatusOK || answer != `{"copies":[]}` {
+		t.Errorf("copies of a folder that does not exist: got %d %s", status, answer)
+	}
+}
+
+// TestRestoreCopyFailures checks that a restore that fails, that LIO refuses
+// or that is cancelled says so and leaves no image.
+func TestRestoreCopyFailures(t *testing.T) {
+	restore := backupCopiesPath + "/restore"
+	ended := func(t *testing.T, s backupSetup, state, says string) {
+		t.Helper()
+		s.b.jobs.Wait()
+		got := s.restoreOf(t)
+		if got == nil || got.State != state || !strings.Contains(got.Error, says) {
+			t.Errorf("restore %+v, want %s saying %q", got, state, says)
+		}
+		if !reflect.DeepEqual(s.images(t), []string{snapshotDir, "db1.img"}) {
+			t.Errorf("the restore left %v", s.images(t))
+		}
+	}
+	t.Run("the copy cannot be read", func(t *testing.T) {
+		s, copy := copied(t)
+		s.b.copy = func(_ context.Context, _, dst string, _ *atomic.Int64) error {
+			put(t, dst, "half")
+			return errors.New("disk gone")
+		}
+		if status, answer := s.send(t, http.MethodPost, restore, restoreBodyOf(copy), nil); status != http.StatusOK {
+			t.Fatalf("restore: %d %s", status, answer)
+		}
+		ended(t, s, backupFailed, "disk gone")
+	})
+	t.Run("LIO refuses the LUN", func(t *testing.T) {
+		s, copy := copied(t)
+		s.lio.fail = "create_lun"
+		if status, answer := s.send(t, http.MethodPost, restore, restoreBodyOf(copy), nil); status != http.StatusOK {
+			t.Fatalf("restore: %d %s", status, answer)
+		}
+		ended(t, s, backupFailed, "rtslib refused")
+	})
+	t.Run("the restore is cancelled", func(t *testing.T) {
+		s, copy := copied(t)
+		started := make(chan struct{})
+		s.b.copy = held(started)
+		if status, answer := s.send(t, http.MethodPost, restore, restoreBodyOf(copy), nil); status != http.StatusOK {
+			t.Fatalf("restore: %d %s", status, answer)
+		}
+		<-started
+		if got := s.restoreOf(t); got == nil || got.State != restoreRunning || got.CopiedBytes != 4 {
+			t.Errorf("restore in progress: %+v", got)
+		}
+		for name, path := range map[string]string{"another restore": restore, "a backup": backupTasksPath + "/" + s.tasks(t)[0].ID + "/run"} {
+			if status, answer := s.send(t, http.MethodPost, path, restoreBodyOf(copy), nil); status != http.StatusConflict {
+				t.Errorf("%s during the restore: got %d %s, want 409", name, status, answer)
+			}
+		}
+		if status, answer := s.send(t, http.MethodPost, restore+"/cancel", "", nil); status != http.StatusOK {
+			t.Fatalf("cancel: %d %s", status, answer)
+		}
+		ended(t, s, backupCancelled, "cancelled")
+	})
+}

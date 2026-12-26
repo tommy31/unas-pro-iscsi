@@ -23,6 +23,7 @@ const (
 	backupTasksRoute   = apiPrefix + "ext/backup-tasks"
 	backupTaskRoute    = backupTasksRoute + "/{id}"
 	backupSharesRoute  = apiPrefix + "ext/backup-destinations"
+	backupCopiesRoute  = apiPrefix + "ext/backup-copies"
 	backupTasksFile    = ".backup-tasks.json"
 	backupSidecarExt   = ".json"
 	backupPartialExt   = ".partial"
@@ -56,9 +57,12 @@ type backupRun struct {
 // backupTask copies a LUN, as it is when the task runs, to a folder of a
 // Drive shared drive, by hand or on a schedule, and keeps the last copies.
 type backupTask struct {
-	ID      string `json:"id"`
-	Name    string `json:"name"`
-	LunID   string `json:"lunId"`
+	ID    string `json:"id"`
+	Name  string `json:"name"`
+	LunID string `json:"lunId"`
+	// LunName is kept with the task: the copies of a LUN that was deleted
+	// are still found, in the folder that carries its name.
+	LunName string `json:"lunName"`
 	Share   string `json:"share"`
 	Folder  string `json:"folder"`
 	Enabled bool   `json:"enabled"`
@@ -77,9 +81,15 @@ type backupProgress struct {
 // backupTaskJSON is one task as the page reads it.
 type backupTaskJSON struct {
 	backupTask
-	LunName string          `json:"lunName"`
 	Next    *time.Time      `json:"next,omitempty"`
 	Running *backupProgress `json:"running,omitempty"`
+}
+
+// backupListJSON is what the page reads: the tasks, and the restore in
+// progress or the last one since the service started.
+type backupListJSON struct {
+	Tasks   []backupTaskJSON `json:"tasks"`
+	Restore *restoreJSON     `json:"restore,omitempty"`
 }
 
 // backupSidecar describes one copy next to it: what a restore needs to make
@@ -109,6 +119,7 @@ type backups struct {
 	sharesDir string
 	ctx       context.Context
 	job       *backupJob
+	restore   *restoreRun
 	jobs      sync.WaitGroup
 	copy      func(ctx context.Context, src, dst string, copied *atomic.Int64) error
 }
@@ -123,6 +134,9 @@ func (b *backups) routes(mux *http.ServeMux) {
 	mux.HandleFunc("DELETE "+backupTaskRoute, wr.handle(b.deleteTask))
 	mux.HandleFunc("POST "+backupTaskRoute+"/run", wr.handle(b.runTask))
 	mux.HandleFunc("POST "+backupTaskRoute+"/cancel", wr.handle(b.cancelTask))
+	mux.HandleFunc("GET "+backupCopiesRoute, b.listCopies)
+	mux.HandleFunc("POST "+backupCopiesRoute+"/restore", wr.handle(b.restoreCopy))
+	mux.HandleFunc("POST "+backupCopiesRoute+"/restore/cancel", wr.handle(b.cancelRestore))
 }
 
 // locked answers a read with the lock of the writer held.
@@ -208,13 +222,8 @@ func (b *backups) listShares() (any, error) {
 }
 
 // describe returns a task as the page reads it.
-func (b *backups) describe(t backupTask, stores []backstore) backupTaskJSON {
+func (b *backups) describe(t backupTask) backupTaskJSON {
 	doc := backupTaskJSON{backupTask: t}
-	for _, s := range stores {
-		if s.Serial == t.LunID {
-			doc.LunName = s.Name
-		}
-	}
 	if t.Enabled {
 		next := t.next(b.wr.now())
 		doc.Next = &next
@@ -231,48 +240,53 @@ func (b *backups) listTasks() (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	stores, err := b.wr.read.lio.backstores()
-	if err != nil {
-		return nil, err
-	}
 	list := []backupTaskJSON{}
 	for _, t := range tasks {
-		list = append(list, b.describe(t, stores))
+		list = append(list, b.describe(t))
 	}
 	sort.Slice(list, func(i, j int) bool {
 		return list[i].Since.Before(list[j].Since) || (list[i].Since.Equal(list[j].Since) && list[i].ID < list[j].ID)
 	})
-	return map[string][]backupTaskJSON{"tasks": list}, nil
+	return backupListJSON{Tasks: list, Restore: b.restoreState()}, nil
 }
 
-// checkTask refuses a task the service could not run.
-func (b *backups) checkTask(t backupTask) error {
+// checkTask refuses a task the service could not run, and returns the name
+// of its LUN.
+func (b *backups) checkTask(t backupTask) (string, error) {
 	if !backupNamePattern.MatchString(t.Name) {
-		return badRequest("name: 1 to 63 letters, digits, spaces, '_', '.' or '-', starting with a letter or digit")
+		return "", badRequest("name: 1 to 63 letters, digits, spaces, '_', '.' or '-', starting with a letter or digit")
 	}
-	parts := strings.Split(t.Folder, "/")
+	if err := t.schedule.check(); err != nil {
+		return "", err
+	}
+	if _, err := b.folder(t.Share, t.Folder); err != nil {
+		return "", err
+	}
+	lun, err := b.wr.lunInDir(t.LunID)
+	return lun.Name, err
+}
+
+// folder returns the directory of a folder of a shared drive, which may not
+// exist yet. The shared drive must exist, and the folder is a few plain
+// names: nothing hidden, nothing that climbs.
+func (b *backups) folder(share, folder string) (string, error) {
+	parts := strings.Split(folder, "/")
 	if len(parts) > maxFolderDepth {
-		return badRequest("folder: %d levels at most", maxFolderDepth)
+		return "", badRequest("folder: %d levels at most", maxFolderDepth)
 	}
 	for _, part := range parts {
 		if !lunNamePattern.MatchString(part) {
-			return badRequest("folder: each level is 1 to 63 letters, digits, '_', '.' or '-', starting with a letter or digit")
+			return "", badRequest("folder: each level is 1 to 63 letters, digits, '_', '.' or '-', starting with a letter or digit")
 		}
-	}
-	if err := t.schedule.check(); err != nil {
-		return err
-	}
-	if _, err := b.wr.lunInDir(t.LunID); err != nil {
-		return err
 	}
 	names, err := b.shares()
 	if err != nil {
-		return err
+		return "", err
 	}
-	if !contains(names, t.Share) {
-		return badRequest("share: no shared drive named %q", t.Share)
+	if !contains(names, share) {
+		return "", badRequest("share: no shared drive named %q", share)
 	}
-	return nil
+	return filepath.Join(b.sharesDir, share, shareDataDir, filepath.FromSlash(folder)), nil
 }
 
 // newBackupID returns a random task identifier.
@@ -290,7 +304,8 @@ func (b *backups) createTask(_ context.Context, _ string, body json.RawMessage) 
 	if err := json.Unmarshal(body, &in); err != nil {
 		return nil, badRequest("body: %v", err)
 	}
-	if err := b.checkTask(in); err != nil {
+	lunName, err := b.checkTask(in)
+	if err != nil {
 		return nil, err
 	}
 	tasks, err := b.loadTasks()
@@ -304,21 +319,12 @@ func (b *backups) createTask(_ context.Context, _ string, body json.RawMessage) 
 	if err != nil {
 		return nil, err
 	}
-	in.ID, in.Since, in.Last = id, b.wr.now(), nil
+	in.ID, in.LunName, in.Since, in.Last = id, lunName, b.wr.now(), nil
 	tasks[id] = in
 	if err := b.saveTasks(tasks); err != nil {
 		return nil, err
 	}
-	return b.answer(in)
-}
-
-// answer describes one task after a change.
-func (b *backups) answer(t backupTask) (any, error) {
-	stores, err := b.wr.read.lio.backstores()
-	if err != nil {
-		return nil, err
-	}
-	return b.describe(t, stores), nil
+	return b.describe(in), nil
 }
 
 // task returns one stored task, with all of them.
@@ -351,15 +357,16 @@ func (b *backups) updateTask(_ context.Context, id string, body json.RawMessage)
 	if err := json.Unmarshal(body, &in); err != nil {
 		return nil, badRequest("body: %v", err)
 	}
-	if err := b.checkTask(in); err != nil {
+	lunName, err := b.checkTask(in)
+	if err != nil {
 		return nil, err
 	}
-	in.ID, in.Since, in.Last = id, b.wr.now(), current.Last
+	in.ID, in.LunName, in.Since, in.Last = id, lunName, b.wr.now(), current.Last
 	tasks[id] = in
 	if err := b.saveTasks(tasks); err != nil {
 		return nil, err
 	}
-	return b.answer(in)
+	return b.describe(in), nil
 }
 
 // deleteTask answers DELETE /ext/backup-tasks/{id}: the task is forgotten,
@@ -389,7 +396,7 @@ func (b *backups) runTask(_ context.Context, id string, _ json.RawMessage) (any,
 	if err := b.start(t, time.Time{}); err != nil {
 		return nil, err
 	}
-	return b.answer(t)
+	return b.describe(t), nil
 }
 
 // cancelTask answers POST /ext/backup-tasks/{id}/cancel: the copy in progress
@@ -403,7 +410,7 @@ func (b *backups) cancelTask(_ context.Context, id string, _ json.RawMessage) (a
 		return nil, conflict("backup task %q is not running", t.Name)
 	}
 	b.job.cancel()
-	return b.answer(t)
+	return b.describe(t), nil
 }
 
 // record keeps how a run ended. A task deleted or replaced meanwhile keeps nothing.
